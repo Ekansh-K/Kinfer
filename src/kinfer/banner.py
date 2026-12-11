@@ -198,7 +198,7 @@ def render_intro_banner(stream=None, animate=True, compact=None):
         compact = term_rows < 30
 
     lines, width = _compose_lines(compact=compact)
-    subtitle = f'v{__version__}  •  Qwen4-35B-A3B Dual-T4 on Kaggle'
+    subtitle = f'v{__version__}'
     sub_pad = 2 + max(0, (width - len(subtitle)) // 2)
     sub_line = (
         f"{' ' * sub_pad}{_rgb(95, 195, 240)}{subtitle}{RESET}"

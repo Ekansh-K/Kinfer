@@ -121,16 +121,13 @@ def quick_benchmark(base_url, api_key=None, model='kinfer', max_tokens=256, time
 
 
 def format_benchmark_table(report):
-    lines = [
-        f"Kinfer Quick Benchmark ({report['model']} @ {report['url']})",
-        f"{'Workload':<10} {'Tokens':>8} {'TTFT':>8} {'Decode TPS':>12}",
-        '-' * 42,
+    from .ui import ACCENT, DIM, ICE, paint, table
+
+    rows = [
+        [name.capitalize(), str(report[name]['completion_tokens']),
+         f"{report[name]['ttft_s']:.2f}s", f"{report[name]['tps']:.1f} t/s"]
+        for name in ('code', 'prose')
     ]
-    for name in ('code', 'prose'):
-        row = report[name]
-        lines.append(
-            f"{name.capitalize():<10} {row['completion_tokens']:>8d} {row['ttft_s']:>7.2f}s {row['tps']:>10.1f} t/s"
-        )
-    lines.append('-' * 42)
-    lines.append(f"{'Median':<10} {'':>8} {'':>8} {report['median_tps']:>10.1f} t/s")
-    return '\n'.join(lines)
+    rows.append(['Median', '', '', f"{report['median_tps']:.1f} t/s"])
+    title = f"{paint('Benchmark', ACCENT, True)} {paint(report['model'], ICE)} {paint('@ ' + report['url'], DIM)}"
+    return title + '\n' + table(['Workload', 'Tokens', 'TTFT', 'Decode TPS'], rows, emphasize_last=True)

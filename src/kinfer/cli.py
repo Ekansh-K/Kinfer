@@ -1,12 +1,10 @@
 """Interactive and subcommand CLI for Kinfer on Kaggle dual T4 GPUs."""
 import argparse
-import getpass
 import json
 import os
-from pathlib import Path
 import sys
 
-from . import __version__
+from . import __version__, ui
 from .banner import render_intro_banner
 from .bench import format_benchmark_table, quick_benchmark
 from .control import (
@@ -26,45 +24,56 @@ from .kaggle_auth import (
     remove_account,
 )
 
-
-def _prompt(text, default=None):
-    suffix = f' [{default}]' if default is not None else ''
-    raw = input(f'{text}{suffix}: ').strip()
-    return raw if raw else (str(default) if default is not None else '')
-
-
-def _confirm(text, default_yes=True):
-    hint = 'Y/n' if default_yes else 'y/N'
-    raw = input(f'{text} [{hint}]: ').strip().lower()
-    if not raw:
-        return default_yes
-    return raw in ('y', 'yes')
+# Best verified dual-T4 numbers (see README benchmark table).
+PRESETS = {
+    'fast': {
+        'model': 'IQ2_S',
+        'summary': 'IQ2_S · 168.2 code / 199.6 prose t/s · 81.25% quality · ~9.6 GiB/GPU',
+        'qsa_top_blocks': 256,
+        'context': {
+            65536: '182.4 t/s median · 57.6s TTFT on a full 64K prompt',
+            131072: '113.2 t/s · 129.9s TTFT on a full 128K prompt',
+            262144: '122.1 t/s · 268.9s TTFT on a full 256K prompt',
+        },
+    },
+    'quality': {
+        'model': 'UD-Q4_K_M',
+        'summary': 'UD-Q4_K_M · 130.1 code / 196.7 prose t/s · 85.0% quality · ~14 GiB/GPU',
+        'qsa_top_blocks': 512,
+        'context': {
+            65536: '147.5 t/s median · 57.4s TTFT on a full 64K prompt',
+            131072: '86.6 t/s · 121.4s TTFT on a full 128K prompt',
+            262144: '77.5 t/s · 324.6s TTFT on a full 256K prompt',
+        },
+    },
+}
 
 
 def ensure_cli_guided(auto_yes=False):
     cli = find_kaggle_cli()
     if cli:
         return cli
-    print('Kaggle CLI was not found on PATH.')
+    ui.warn('Kaggle CLI was not found on PATH.')
     if not auto_yes and sys.stdin.isatty():
-        if not _confirm('Install the Kaggle CLI automatically now (using uv or pip)?', default_yes=True):
-            raise SystemExit('Install Kaggle CLI with `uv tool install kaggle` or `pip install kaggle`, then rerun `kinfer`.')
-    print('Installing Kaggle CLI...')
+        if not ui.confirm('Install the Kaggle CLI now (uv or pip)?'):
+            raise SystemExit('Install it with `uv tool install kaggle` or `pip install kaggle`, then rerun `kinfer`.')
+    ui.step('Installing Kaggle CLI...')
     cli = install_kaggle_cli()
-    print(f'Kaggle CLI ready at {cli}')
+    ui.success(f'Kaggle CLI ready at {cli}')
     return cli
 
 
 def _guided_add_account(slot=None):
-    print('\nGet a Kaggle API token from: https://www.kaggle.com/settings -> API -> Create New Token')
-    print('Paste a KGAT_... token (recommended) or legacy username:key.')
-    token = getpass.getpass('Kaggle API token (input hidden): ').strip()
+    print()
+    ui.step('Create a token at https://www.kaggle.com/settings -> API -> Create New Token')
+    ui.step('Paste a KGAT_... token (recommended) or legacy username:key')
+    token = ui.prompt('Kaggle API token (hidden)', secret=True)
     if not token:
-        print('No token entered; skipping.')
+        ui.warn('No token entered; skipped.')
         return None
-    print('Verifying token with Kaggle...')
+    ui.step('Verifying token with Kaggle...')
     info = add_account(token, slot=slot)
-    print(f"Saved Account {info['account']} ({info['username']}) to {info['saved_to']} (chmod 600).")
+    ui.success(f"Saved account {info['account']} ({info['username']}) to {info['saved_to']} (chmod 600)")
     return info
 
 
@@ -74,52 +83,89 @@ def run_setup(auto_yes=False, show_banner=True):
     ensure_cli_guided(auto_yes=auto_yes)
     accounts = load_accounts()
     if accounts:
-        print(f"Found {len(accounts)} configured Kaggle account(s) (slots: {', '.join(sorted(accounts, key=int))}).")
-        if not sys.stdin.isatty() or not _confirm('Add another Kaggle account?', default_yes=False):
+        ui.success(f"{len(accounts)} Kaggle account(s) configured (slots {', '.join(sorted(accounts, key=int))})")
+        if not sys.stdin.isatty() or not ui.confirm('Add another Kaggle account?', default_yes=False):
             _print_quotas()
             return
     else:
-        print('No Kaggle API tokens configured yet.')
+        ui.warn('No Kaggle API tokens configured yet.')
     while True:
         try:
             _guided_add_account()
         except Exception as exc:
-            print(f'Error: {exc}')
-        if not sys.stdin.isatty() or not _confirm('Add another Kaggle account?', default_yes=False):
+            ui.error(str(exc))
+        if not sys.stdin.isatty() or not ui.confirm('Add another Kaggle account?', default_yes=False):
             break
     _print_quotas()
 
 
-def _print_quotas():
-    infos = inspect_all_accounts()
-    if not infos:
-        print('No Kaggle accounts configured. Run `kinfer setup` to add one.')
-        return infos
-    print(f"\n{'Slot':<6} {'Username':<20} {'GPU Remaining':>14}  {'Status'}")
-    print('-' * 54)
+def _quota_rows(infos):
+    rows = []
     for item in infos:
-        rem = f"{item['gpu_remaining_hours']:.2f}h" if item.get('gpu_remaining_hours') is not None else 'n/a'
-        status = 'ok' if item.get('ok') else (item.get('error') or 'auth failed')[:40]
-        print(f"{item['account']:<6} {(item.get('username') or '-'):<20} {rem:>14}  {status}")
+        hours = item.get('gpu_remaining_hours')
+        status = ('ok', ui.OK) if item.get('ok') else ((item.get('error') or 'auth failed')[:36], ui.ERR)
+        rows.append([item['account'], item.get('username') or '-',
+                     f'{hours:.2f}h' if hours is not None else 'n/a', status])
+    return rows
+
+
+def _print_quotas(infos=None):
+    if infos is None:
+        ui.step('Checking Kaggle GPU quotas...')
+        infos = inspect_all_accounts()
+    if not infos:
+        ui.warn('No Kaggle accounts configured. Run `kinfer setup` to add one.')
+        return infos
+    print()
+    print(ui.table(['Slot', 'Username', 'GPU left', 'Status'], _quota_rows(infos), align=['<', '<', '>', '<']))
     return infos
 
 
 def _print_serve_summary(session):
-    print('\nKinfer server is live:')
-    print(f"  Preset:   {session['preset']} (context {session['context']}, runtime {session.get('runtime')})")
-    print(f"  Account:  {session['account']} ({session['owner']}) -> {session['handle']}")
+    rows = [
+        ('Status', 'live' if session.get('base_url') else 'starting', ui.OK if session.get('base_url') else ui.WARN),
+        ('Preset', f"{session['preset']} · {int(session['context']) // 1024}K context · {session.get('runtime') or 'runtime pending'}"),
+        ('Account', f"{session['account']} ({session['owner']})"),
+        ('Kernel', session['handle']),
+    ]
     if session.get('base_url'):
-        print(f"  Base URL: {session['base_url']}")
-        print(f"  Model:    {session['model']}")
-        print(f"  API Key:  saved in {session.get('session_file')} (chmod 600)")
-    if session.get('smoke'):
-        sm = session['smoke']
-        print(f"  Smoke:    health={sm.get('health', {}).get('status')} auth={sm.get('auth_enforced')} "
-              f"stream={sm.get('stream_ok')} ttft={sm.get('ttft_s')}s")
-        if sm.get('vision'):
-            print(f"  Vision:   passed={sm['vision'].get('passed')} ({sm['vision'].get('elapsed_s')}s)")
+        rows += [
+            ('Base URL', session['base_url'], ui.ACCENT),
+            ('Model', session['model']),
+            ('API key', f"saved in {session.get('session_file')}"),
+        ]
+    sm = session.get('smoke')
+    if sm:
+        ok = sm.get('health', {}).get('status') == 'ok' and sm.get('auth_enforced') and sm.get('stream_ok')
+        rows.append(('Smoke', f"health {sm.get('health', {}).get('status')} · auth {sm.get('auth_enforced')} · "
+                              f"stream {sm.get('stream_ok')} · TTFT {sm.get('ttft_s')}s", ui.OK if ok else ui.WARN))
     elif session.get('smoke_error'):
-        print(f"  Smoke warning: {session['smoke_error']}")
+        rows.append(('Smoke', session['smoke_error'], ui.WARN))
+    print()
+    print(ui.panel('Kinfer server', rows))
+
+
+def _print_status(info):
+    if not info.get('active'):
+        print(ui.panel('Server', [('Status', 'no active server', ui.DIM)]))
+        return
+    health = info.get('health') or {}
+    state = 'live' if health.get('status') == 'ok' else (health.get('error') or 'starting')
+    print(ui.panel('Server', [
+        ('Status', state, ui.OK if state == 'live' else ui.WARN),
+        ('Base URL', info.get('base_url') or 'tunnel starting', ui.ACCENT),
+        ('Preset', f"{info['preset']} · {int(info['context']) // 1024}K context · {info.get('runtime') or 'runtime pending'}"),
+        ('Kernel', f"{info['handle']} (account {info['account']})"),
+        ('Worker', str(info.get('worker_status', '')).replace('KernelWorkerStatus.', '')),
+        ('Session', info.get('session_file', '')),
+    ]))
+
+
+def _print_stop(res):
+    if res.get('stopped'):
+        ui.success(f"Stopped and deleted {res['handle']} (account {res['account']})")
+    else:
+        ui.warn(res.get('note') or res.get('output') or 'Stop failed')
 
 
 def _resolve_target(args):
@@ -135,96 +181,141 @@ def _resolve_target(args):
     return url, api_key, model
 
 
+def _home_panel():
+    accounts = load_accounts()
+    session = load_session()
+    rows = [('Accounts', f"{len(accounts)} configured ({', '.join(sorted(accounts, key=int)) or 'none'})")]
+    if session and session.get('base_url'):
+        rows += [('Server', session['base_url'], ui.OK),
+                 ('Preset', f"{session['preset']} · {int(session['context']) // 1024}K · account {session['account']}")]
+    elif session:
+        rows.append(('Server', f"starting · {session['handle']}", ui.WARN))
+    else:
+        rows.append(('Server', 'none', ui.DIM))
+    print()
+    print(ui.panel('Kinfer', rows))
+
+
+def _start_server_flow():
+    names = list(PRESETS)
+    p_idx = ui.select('Preset', [(n, PRESETS[n]['summary']) for n in names])
+    if p_idx is None:
+        return
+    preset = names[p_idx]
+    ctx_opts = list(PRESETS[preset]['context'])
+    c_idx = ui.select('Context', [(f'{c // 1024}K', PRESETS[preset]['context'][c]) for c in ctx_opts])
+    if c_idx is None:
+        return
+
+    ui.step('Checking Kaggle GPU quotas...')
+    infos = inspect_all_accounts()
+    usable = [i for i in infos if i.get('ok')]
+    best = max(usable, key=lambda i: i.get('gpu_remaining_hours') or 0, default=None)
+    acc_items = [('auto', f"highest GPU quota · {best['username']} ({best['gpu_remaining_hours']:.1f}h left)"
+                  if best else 'highest GPU quota')]
+    acc_items += [
+        (f"account {i['account']}",
+         f"{i.get('username') or '-'} · {i['gpu_remaining_hours']:.1f}h left" if i.get('ok')
+         else f"{i.get('username') or '-'} · {(i.get('error') or 'auth failed')[:40]}")
+        for i in infos
+    ]
+    a_idx = ui.select('Kaggle account', acc_items)
+    if a_idx is None:
+        return
+    account = 'auto' if a_idx == 0 else infos[a_idx - 1]['account']
+
+    session = launch_kaggle_serve(
+        preset=preset, account=account, context=ctx_opts[c_idx],
+        qsa_top_blocks=PRESETS[preset]['qsa_top_blocks'],
+        run_smoke=True, run_vision_smoke=False, progress_cb=ui.step,
+    )
+    _print_serve_summary(session)
+
+
+def _bench_flow():
+    session = load_session()
+    if session and session.get('url'):
+        url, key, model = session['url'], session.get('api_key'), session.get('model', 'kinfer')
+    else:
+        ui.warn('No active server found.')
+        url = ui.prompt('Server URL')
+        if not url:
+            return
+        key = ui.prompt('API key (blank if none)', secret=True) or None
+        model = ui.prompt('Model ID', 'kinfer')
+    ui.step(f'Running Code + Prose benchmark against {url}...')
+    report = quick_benchmark(url, api_key=key, model=model, max_tokens=256)
+    print()
+    print(format_benchmark_table(report))
+
+
+def _accounts_flow():
+    idx = ui.select('Kaggle accounts', [
+        ('Check quotas', 'Live GPU hours left on every account'),
+        ('Add account', 'Paste a new Kaggle API token'),
+        ('Remove account', 'Delete a saved token'),
+    ])
+    if idx == 0:
+        _print_quotas()
+    elif idx == 1:
+        _guided_add_account()
+    elif idx == 2:
+        accounts = load_accounts()
+        slots = sorted(accounts, key=int)
+        if not slots:
+            ui.warn('No accounts configured.')
+            return
+        s_idx = ui.select('Remove which account?', [(f'account {s}', accounts[s].get('source') or '') for s in slots])
+        if s_idx is not None and ui.confirm(f'Remove account {slots[s_idx]}?', default_yes=False):
+            remove_account(slots[s_idx])
+            ui.success(f'Removed account {slots[s_idx]}')
+
+
+def _stop_flow():
+    session = load_session()
+    if not session:
+        ui.warn('No active server to stop.')
+        return
+    if ui.confirm(f"Stop and delete {session['handle']}?"):
+        ui.step('Deleting Kaggle kernel...')
+        _print_stop(stop_kaggle_serve())
+
+
+MENU = [
+    ('Start server', 'Launch a private dual-T4 OpenAI API on Kaggle', _start_server_flow),
+    ('Benchmark', 'Live Code + Prose TPS on the active server', _bench_flow),
+    ('Status', 'Server health and Kaggle GPU quotas', lambda: (_print_status(serve_status_info()), _print_quotas())),
+    ('Accounts', 'Check quotas, add, or remove Kaggle accounts', _accounts_flow),
+    ('Stop server', 'Delete the active Kaggle kernel', _stop_flow),
+    ('Exit', '', None),
+]
+
+
 def _interactive_menu():
     render_intro_banner()
     ensure_cli_guided()
     if not load_accounts():
-        print('\nFirst-time setup: add at least one Kaggle API token to launch dual-T4 servers.')
+        ui.warn('First-time setup: add at least one Kaggle API token to launch dual-T4 servers.')
         run_setup(show_banner=False)
         if not load_accounts():
             return
 
     while True:
-        accounts = load_accounts()
-        session = load_session()
-        print('\n' + '=' * 56)
-        print(f"Accounts configured: {len(accounts)} ({', '.join(sorted(accounts, key=int))})")
-        if session and session.get('base_url'):
-            print(f"Active server: {session['base_url']} ({session['preset']}, account {session['account']})")
-        elif session:
-            print(f"Active kernel: {session['handle']} (account {session['account']}, starting)")
-        else:
-            print('Active server: none')
-        print('=' * 56)
-        print('1. Start server - fast preset (IQ2_S + SM75 fork, ~180 TPS)')
-        print('2. Start server - quality preset (UD-Q4_K_M + SM75 fork, 85% quality)')
-        print('3. Quick benchmark (Code TPS + Prose TPS)')
-        print('4. Smoke test (Health + Auth + Streaming + Vision)')
-        print('5. Check server status & Kaggle GPU quotas')
-        print('6. Manage Kaggle accounts (add / remove / list)')
-        print('7. Stop active Kaggle server')
-        print('0. Exit')
-
-        choice = input('\nSelect option: ').strip()
+        _home_panel()
         try:
-            if choice in ('0', 'q', 'quit', 'exit'):
-                return
-            elif choice in ('1', '2'):
-                preset = 'fast' if choice == '1' else 'quality'
-                ctx = int(_prompt('Context tokens (65536, 131072, 262144)', '65536'))
-                acc = _prompt('Kaggle account number or auto (picks highest GPU quota)', 'auto')
-                qsa = _prompt('QSA top blocks (512 exact, 256 faster)', '256' if preset == 'fast' else '512')
-                qsa_val = int(qsa) if qsa else None
-                session = launch_kaggle_serve(
-                    preset=preset, account=acc, context=ctx, qsa_top_blocks=qsa_val,
-                    run_smoke=True, run_vision_smoke=False,
-                    progress_cb=lambda msg: print(f'  -> {msg}', flush=True),
-                )
-                _print_serve_summary(session)
-            elif choice == '3':
-                session = load_session()
-                if not session or not session.get('url'):
-                    url = _prompt('Server URL (no active session found)')
-                    if not url:
-                        continue
-                    key = getpass.getpass('API key (leave blank if none): ').strip() or None
-                    model = _prompt('Model ID', 'kinfer')
-                else:
-                    url, key, model = session['url'], session.get('api_key'), session.get('model', 'kinfer')
-                print(f'Running quick Code + Prose benchmark against {url}...')
-                report = quick_benchmark(url, api_key=key, model=model, max_tokens=256)
-                print('\n' + format_benchmark_table(report))
-            elif choice == '4':
-                session = load_session()
-                if not session or not session.get('url'):
-                    print('No active session with a tunnel URL. Start a server first or run `kinfer smoke --url ...`.')
-                    continue
-                res = smoke_endpoint(session['url'], api_key=session.get('api_key'),
-                                     model=session.get('model', 'kinfer'), run_vision=True)
-                print(json.dumps(res, indent=2))
-            elif choice == '5':
-                print('\nServer status:')
-                print(json.dumps(serve_status_info(), indent=2))
-                _print_quotas()
-            elif choice == '6':
-                _print_quotas()
-                act = _prompt('Action (add / remove / back)', 'add').lower()
-                if act == 'add':
-                    _guided_add_account()
-                elif act == 'remove':
-                    slot = _prompt('Account slot number to remove')
-                    if slot:
-                        remove_account(slot)
-                        print(f'Removed account {slot}.')
-            elif choice == '7':
-                res = stop_kaggle_serve()
-                print(json.dumps(res, indent=2))
-            else:
-                print('Invalid selection.')
+            idx = ui.select('What do you want to do?', [(label, desc) for label, desc, _ in MENU],
+                            hint='↑/↓ move · enter select · esc quit')
         except KeyboardInterrupt:
-            print('\nCancelled.')
+            idx = None
+        if idx is None or MENU[idx][2] is None:
+            return
+        try:
+            MENU[idx][2]()
+        except KeyboardInterrupt:
+            print()
+            ui.warn('Cancelled.')
         except Exception as exc:
-            print(f'Error: {exc}')
+            ui.error(str(exc))
 
 
 def main(argv=None):
@@ -276,6 +367,7 @@ def main(argv=None):
 
     p_status = sub.add_parser('status', help='Check active serving session and Kaggle GPU quotas')
     p_status.add_argument('--quotas', action='store_true', help='Also fetch live GPU quotas for all accounts')
+    p_status.add_argument('--json', action='store_true', dest='as_json')
 
     p_bench = sub.add_parser('bench', help='Quick benchmark showing current Code TPS and Prose TPS')
     p_bench.add_argument('--url', help='Server URL (defaults to active session)')
@@ -318,7 +410,7 @@ def main(argv=None):
             if args.slot is None:
                 raise SystemExit('Specify --slot <number> to remove')
             removed = remove_account(args.slot)
-            print(f'Removed Kaggle account {removed}.')
+            ui.success(f'Removed Kaggle account {removed}')
         else:
             _print_quotas()
     elif args.cmd == 'serve':
@@ -330,14 +422,18 @@ def main(argv=None):
             queue_wait_seconds=args.queue_wait, max_retries=args.max_retries,
             wait_ready=not args.no_wait, ready_timeout_seconds=args.ready_timeout,
             run_smoke=not args.no_smoke, run_vision_smoke=args.vision,
-            progress_cb=(None if args.as_json else lambda msg: print(f'-> {msg}', flush=True)),
+            progress_cb=(None if args.as_json else ui.step),
         )
         if args.as_json:
             print(json.dumps({**session, 'api_key': f"*** ({session.get('session_file')})"}, indent=2))
         else:
             _print_serve_summary(session)
     elif args.cmd == 'status':
-        print(json.dumps(serve_status_info(), indent=2))
+        info = serve_status_info()
+        if args.as_json:
+            print(json.dumps(info, indent=2))
+        else:
+            _print_status(info)
         if args.quotas:
             _print_quotas()
     elif args.cmd == 'bench':
@@ -352,7 +448,7 @@ def main(argv=None):
             raise SystemExit('No active session found. Start a server with `kinfer serve` or pass --url.')
         print(json.dumps(smoke_endpoint(url, api_key=api_key, model=model, run_vision=args.vision), indent=2))
     elif args.cmd == 'stop':
-        print(json.dumps(stop_kaggle_serve(), indent=2))
+        _print_stop(stop_kaggle_serve())
     elif args.cmd == 'banner':
         render_intro_banner(animate=not args.no_anim, compact=(True if args.compact else None))
     else:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kinfer"
-version = "2.1.0"
+version = "0.1.0"
 description = "Qwen4-35B-A3B multimodal OpenAI-compatible inference server on Kaggle dual T4 GPUs"
 readme = "README.md"
 requires-python = ">=3.10"

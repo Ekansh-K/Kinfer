@@ -284,7 +284,23 @@ def test_intro_banner_emblem_and_shine():
     render_intro_banner(stream=buf, animate=False, compact=False)
     out = buf.getvalue()
     assert '██  ██  ██  ██  ██  ██████  ██████  █████' in out
-    assert 'Qwen4-35B-A3B Dual-T4 on Kaggle' in out
+    assert 'v0.1.0' in out and 'Dual-T4 on Kaggle' not in out
 
     lit = _render_frame(WORDMARK_LINES, ray_pos=4.0, use_color=True)
     assert any('\x1b[1m' in line and '\x1b[38;2;' in line for line in lit)
+
+
+def test_ui_panel_table_and_select_fallback(monkeypatch):
+    from kinfer import ui
+
+    box = ui.panel('Kinfer', [('Accounts', '5 configured'), ('Server', 'none')]).splitlines()
+    assert len({len(line) for line in box}) == 1
+    assert box[0].startswith('╭─ Kinfer') and box[-1].startswith('╰')
+
+    tbl = ui.table(['Workload', 'TPS'], [['Code', '168.2 t/s'], ['Median', '182.4 t/s']], emphasize_last=True)
+    assert '168.2 t/s' in tbl and tbl.count('─') > 0
+
+    monkeypatch.setattr('builtins.input', lambda _prompt='': '2')
+    assert ui.select('Preset', [('fast', 'a'), ('quality', 'b')]) == 1
+    monkeypatch.setattr('builtins.input', lambda _prompt='': 'q')
+    assert ui.select('Preset', ['fast', 'quality']) is None

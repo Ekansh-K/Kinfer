@@ -1,0 +1,217 @@
+"""Kaggle-blue terminal UI: arrow-key menus, prompts, panels, and tables."""
+import getpass
+import os
+import shutil
+import sys
+
+from .banner import HIDE_CURSOR, RESET, SHOW_CURSOR, _rgb, _supports_color
+
+BOLD = '\x1b[1m'
+ACCENT = (32, 190, 255)
+ICE = (225, 245, 255)
+STEEL = (120, 165, 205)
+DIM = (70, 105, 140)
+OK = (90, 220, 170)
+WARN = (255, 195, 95)
+ERR = (255, 115, 115)
+SEL_BG = (14, 52, 86)
+
+if os.name == 'nt':
+    os.system('')  # enable ANSI escape handling in Windows consoles
+
+
+def color_on():
+    return _supports_color(sys.stdout)
+
+
+def interactive():
+    return sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get('TERM') != 'dumb'
+
+
+def paint(text, rgb, bold=False):
+    if not color_on():
+        return text
+    return f"{BOLD if bold else ''}{_rgb(*rgb)}{text}{RESET}"
+
+
+def _cols():
+    return shutil.get_terminal_size((80, 24)).columns
+
+
+def _fit(text, width):
+    return text if len(text) <= width else text[:max(0, width - 1)] + '…'
+
+
+def step(msg):
+    print(f"  {paint('›', ACCENT, True)} {paint(msg, STEEL)}", flush=True)
+
+
+def success(msg):
+    print(f"  {paint('✔', OK, True)} {paint(msg, ICE)}")
+
+
+def warn(msg):
+    print(f"  {paint('!', WARN, True)} {paint(msg, WARN)}")
+
+
+def error(msg):
+    print(f"  {paint('✖', ERR, True)} {paint(msg, ERR)}")
+
+
+def _question(text):
+    return f"{paint('?', ACCENT, True)} {paint(text, ICE, True)}"
+
+
+def prompt(text, default=None, secret=False):
+    hint = paint(f' ({default})', DIM) if default not in (None, '') else ''
+    q = f"{_question(text)}{hint}{paint(' › ', STEEL)}"
+    raw = (getpass.getpass(q) if secret else input(q)).strip()
+    return raw or ('' if default is None else str(default))
+
+
+def confirm(text, default_yes=True):
+    if not sys.stdin.isatty():
+        return default_yes
+    idx = select(text, [('Yes', ''), ('No', '')], default=0 if default_yes else 1)
+    return idx == 0
+
+
+def _read_key():
+    if os.name == 'nt':
+        import msvcrt
+        ch = msvcrt.getwch()
+        if ch in ('\x00', '\xe0'):
+            return {'H': 'up', 'P': 'down'}.get(msvcrt.getwch(), '')
+        if ch == '\x03':
+            raise KeyboardInterrupt
+        return {'\r': 'enter', '\x1b': 'esc', 'k': 'up', 'j': 'down', 'q': 'esc'}.get(ch, ch)
+
+    import select as _select
+    import termios
+    import tty
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        ch = os.read(fd, 1)
+        if ch == b'\x1b':
+            seq = b''
+            while len(seq) < 2 and _select.select([fd], [], [], 0.03)[0]:
+                seq += os.read(fd, 1)
+            return {b'[A': 'up', b'[B': 'down', b'OA': 'up', b'OB': 'down'}.get(seq, 'esc' if not seq else '')
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    if ch == b'\x03':
+        raise KeyboardInterrupt
+    return {b'\r': 'enter', b'\n': 'enter', b'k': 'up', b'j': 'down', b'q': 'esc'}.get(
+        ch, ch.decode('utf-8', errors='ignore'))
+
+
+def _menu_lines(title, labels, descs, idx, hint):
+    width = _cols() - 2
+    lw = max(len(x) for x in labels)
+    lines = [_question(title)]
+    for n, (label, desc) in enumerate(zip(labels, descs)):
+        plain = f'  {label.ljust(lw)}   {desc}'.rstrip()
+        plain = _fit(plain, width - 2)
+        label_part, desc_part = plain[:2 + lw], plain[2 + lw:]
+        if not color_on():
+            lines.append(('❯' if n == idx else ' ') + plain[1:])
+        elif n == idx:
+            bg = f'\x1b[48;2;{SEL_BG[0]};{SEL_BG[1]};{SEL_BG[2]}m'
+            pad = ' ' * max(0, width - 2 - len(plain))
+            lines.append(
+                f'{bg}{BOLD}{_rgb(*ACCENT)}❯ {_rgb(*ICE)}{label_part[2:]}{RESET}'
+                f'{bg}{_rgb(*STEEL)}{desc_part}{pad} {RESET}'
+            )
+        else:
+            lines.append(f'  {_rgb(*STEEL)}{label_part[2:]}{RESET}{_rgb(*DIM)}{desc_part}{RESET}')
+    lines.append(paint(hint, DIM))
+    return lines
+
+
+def select(title, items, default=0, hint='↑/↓ move · enter select · esc back'):
+    """Arrow-key single choice. Items are labels or (label, description). Returns index or None."""
+    labels = [i[0] if isinstance(i, tuple) else i for i in items]
+    descs = [i[1] if isinstance(i, tuple) else '' for i in items]
+
+    if not interactive():
+        print(_question(title))
+        for n, (label, desc) in enumerate(zip(labels, descs), 1):
+            print(f'  {n}. {label}' + (f'  {desc}' if desc else ''))
+        raw = input(f'Select [1-{len(items)}] ({default + 1}): ').strip().lower()
+        if raw in ('q', 'esc', 'back'):
+            return None
+        try:
+            choice = int(raw) - 1 if raw else default
+        except ValueError:
+            return None
+        return choice if 0 <= choice < len(items) else None
+
+    out = sys.stdout
+    idx = default
+    drawn = 0
+    out.write(HIDE_CURSOR)
+    try:
+        while True:
+            lines = _menu_lines(title, labels, descs, idx, hint)
+            if drawn:
+                out.write(f'\x1b[{drawn}A')
+            out.write(''.join(f'\r\x1b[2K{line}\n' for line in lines))
+            out.flush()
+            drawn = len(lines)
+            key = _read_key()
+            if key == 'up':
+                idx = (idx - 1) % len(items)
+            elif key == 'down':
+                idx = (idx + 1) % len(items)
+            elif key == 'enter':
+                break
+            elif key == 'esc':
+                idx = None
+                break
+            elif key.isdigit() and 1 <= int(key) <= len(items):
+                idx = int(key) - 1
+                break
+    finally:
+        if drawn:
+            out.write(f'\x1b[{drawn}A\r\x1b[J')
+        out.write(SHOW_CURSOR)
+        out.flush()
+    chosen = paint(labels[idx], ACCENT, True) if idx is not None else paint('cancelled', DIM)
+    print(f"{paint('✔', OK, True) if idx is not None else paint('·', DIM)} {paint(title, ICE)} {paint('·', DIM)} {chosen}")
+    return idx
+
+
+def panel(title, rows):
+    """Rounded box. Rows are (key, value) or (key, value, rgb)."""
+    kw = max(len(r[0]) for r in rows)
+    max_inner = max(20, _cols() - 6)
+    body = [(r[0], _fit(str(r[1]), max_inner - kw - 3), r[2] if len(r) > 2 else ICE) for r in rows]
+    inner = min(max_inner, max([kw + 3 + len(v) for _, v, _ in body] + [len(title) + 2]))
+    border = DIM
+    out = [paint('╭─ ', border) + paint(title, ACCENT, True) + paint(' ' + '─' * (inner - len(title) - 1) + '╮', border)]
+    for key, value, rgb in body:
+        pad = ' ' * (inner - kw - 3 - len(value))
+        out.append(f"{paint('│', border)} {paint(key.ljust(kw), STEEL)}   {paint(value, rgb)}{pad} {paint('│', border)}")
+    out.append(paint('╰' + '─' * (inner + 2) + '╯', border))
+    return '\n'.join(out)
+
+
+def table(headers, rows, align=None, emphasize_last=False):
+    """Plain-width aligned table. Cells are strings or (text, rgb)."""
+    align = align or ['<'] + ['>'] * (len(headers) - 1)
+    cells = [[c if isinstance(c, tuple) else (str(c), ICE) for c in row] for row in rows]
+    widths = [max([len(h)] + [len(r[i][0]) for r in cells]) for i, h in enumerate(headers)]
+
+    def fmt(text, i):
+        return f'{text:{align[i]}{widths[i]}}'
+
+    rule = paint('─' * (sum(widths) + 3 * (len(widths) - 1)), DIM)
+    out = ['   '.join(paint(fmt(h, i), ACCENT, True) for i, h in enumerate(headers)), rule]
+    for n, row in enumerate(cells):
+        last = emphasize_last and n == len(cells) - 1
+        if last:
+            out.append(rule)
+        out.append('   '.join(paint(fmt(t, i), ACCENT if last else rgb, last) for i, (t, rgb) in enumerate(row)))
+    return '\n'.join(out)
