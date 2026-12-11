@@ -1,0 +1,7 @@
+scratch/
+results/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.egg-info/
+.kinfer-session.json

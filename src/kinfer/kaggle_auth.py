@@ -1,0 +1,308 @@
+"""Standalone Kaggle CLI detection, auto-installation, and multi-account authentication."""
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+
+USER_CONFIG_DIR = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'kinfer'
+DEFAULT_ACCOUNTS_FILE = USER_CONFIG_DIR / 'accounts.env'
+DEFAULT_SESSION_FILE = USER_CONFIG_DIR / 'session.json'
+LEGACY_DESKTOP_ENV = Path.home() / 'Desktop' / '.env'
+
+
+def _parse_env_tokens(path):
+    """Parse numbered KAGGLE_API_TOKEN_<n> or KAGGLE_API_TOKEN entries from an env file."""
+    accounts = {}
+    if not path or not Path(path).is_file():
+        return accounts
+    for line in Path(path).read_text(encoding='utf-8-sig', errors='replace').splitlines():
+        m = re.match(r'\s*(?:export\s+)?(KAGGLE_API_TOKEN(?:_(\d+))?)\s*=\s*(.*?)\s*$', line)
+        if not m:
+            continue
+        var, num, raw = m.group(1), m.group(2), m.group(3)
+        if raw.startswith(('"', "'")):
+            end = raw.find(raw[0], 1)
+            if end < 0:
+                continue
+            val = raw[1:end]
+        else:
+            val = re.split(r'\s+#', raw, maxsplit=1)[0].strip()
+        if not val:
+            continue
+        slot = str(int(num)) if num else '1'
+        accounts[slot] = {'variable': var, 'token': val, 'source': str(path)}
+    return accounts
+
+
+def accounts_file_path():
+    override = os.environ.get('KINFER_ACCOUNTS_FILE')
+    return Path(override).expanduser() if override else DEFAULT_ACCOUNTS_FILE
+
+
+def load_accounts():
+    """Load configured Kaggle accounts from user config, environment, or local dotenv."""
+    primary = accounts_file_path()
+    accounts = _parse_env_tokens(primary)
+
+    # Also accept KAGGLE_API_TOKEN_<n> / KAGGLE_API_TOKEN from current shell environment.
+    for key, val in os.environ.items():
+        if not val:
+            continue
+        m = re.match(r'^KAGGLE_API_TOKEN(?:_(\d+))?$', key)
+        if m:
+            slot = str(int(m.group(1))) if m.group(1) else '1'
+            accounts.setdefault(slot, {'variable': key, 'token': val.strip(), 'source': 'env'})
+
+    # Fall back to local Desktop/.env only when no user-configured accounts exist yet.
+    if not accounts and LEGACY_DESKTOP_ENV.is_file():
+        accounts = _parse_env_tokens(LEGACY_DESKTOP_ENV)
+    return accounts
+
+
+def save_accounts(accounts, path=None):
+    """Persist numbered Kaggle API tokens to ~/.config/kinfer/accounts.env with 0600 permissions."""
+    dest = Path(path) if path else accounts_file_path()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    lines = ['# Kinfer Kaggle multi-account tokens (chmod 600). Never commit this file.']
+    for slot in sorted(accounts, key=lambda x: int(x)):
+        token = accounts[slot]['token'].strip()
+        lines.append(f'KAGGLE_API_TOKEN_{slot}={token}')
+    tmp = dest.with_suffix('.env.tmp')
+    tmp.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(dest)
+    try:
+        os.chmod(dest, 0o600)
+    except OSError:
+        pass
+    return dest
+
+
+def add_account(token, slot=None):
+    """Validate and save a Kaggle API token (KGAT_... or username:key) under a numbered slot."""
+    token = token.strip()
+    if not token:
+        raise ValueError('Kaggle API token cannot be empty')
+    username = validate_token(token)
+    accounts = load_accounts()
+    # Persist into user config file cleanly even if previous accounts came from fallback.
+    clean = {k: {'variable': f'KAGGLE_API_TOKEN_{k}', 'token': v['token']} for k, v in accounts.items()}
+    if slot is None:
+        next_num = (max((int(k) for k in clean), default=0) + 1)
+        slot = str(next_num)
+    else:
+        slot = str(int(slot))
+    clean[slot] = {'variable': f'KAGGLE_API_TOKEN_{slot}', 'token': token}
+    saved = save_accounts(clean)
+    return {'account': slot, 'username': username, 'saved_to': str(saved)}
+
+
+def remove_account(slot):
+    slot = str(int(slot))
+    accounts = load_accounts()
+    if slot not in accounts:
+        raise KeyError(f'Account {slot} is not configured')
+    del accounts[slot]
+    save_accounts(accounts)
+    return slot
+
+
+def redact_secrets(text, accounts=None):
+    if not text:
+        return text
+    if accounts:
+        for entry in accounts.values():
+            tok = entry.get('token')
+            if tok:
+                text = text.replace(tok, '[REDACTED]')
+    text = re.sub(r'\bKGAT_[A-Za-z0-9_-]+', '[REDACTED]', text)
+    text = re.sub(r'\bsk-kinfer-[A-Za-z0-9_-]+', '[REDACTED]', text)
+    return text
+
+
+def find_kaggle_cli():
+    """Return path to the kaggle CLI binary if installed, else None."""
+    sibling = Path(sys.executable).resolve().with_name('kaggle')
+    if sibling.is_file() and os.access(sibling, os.X_OK):
+        return str(sibling)
+    found = shutil.which('kaggle')
+    if found:
+        return found
+    for candidate in (Path.home() / '.local/bin/kaggle', Path('/usr/local/bin/kaggle')):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def install_kaggle_cli():
+    """Install the kaggle CLI using uv (preferred if present) or pip."""
+    uv = shutil.which('uv')
+    candidates = []
+    if uv:
+        candidates.append([uv, 'pip', 'install', '--python', sys.executable, 'kaggle'])
+        candidates.append([uv, 'tool', 'install', 'kaggle'])
+    candidates.append([sys.executable, '-m', 'pip', 'install', '--quiet', 'kaggle'])
+    candidates.append([sys.executable, '-m', 'pip', 'install', '--user', '--quiet', 'kaggle'])
+
+    last_err = ''
+    for cmd in candidates:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        if res.returncode == 0:
+            cli = find_kaggle_cli()
+            if cli:
+                return cli
+        last_err = (res.stdout + '\n' + res.stderr).strip()[-600:]
+    raise RuntimeError(f'Failed to install kaggle CLI automatically:\n{last_err}')
+
+
+def ensure_kaggle_cli(auto_install=True):
+    cli = find_kaggle_cli()
+    if cli:
+        return cli
+    if not auto_install:
+        raise RuntimeError('Kaggle CLI is not installed. Run `kinfer setup` or `uv tool install kaggle` / `pip install kaggle`.')
+    return install_kaggle_cli()
+
+
+def _account_env(token, profile_dir):
+    env = {k: v for k, v in os.environ.items() if not k.startswith('KAGGLE_')}
+    env.update(
+        KAGGLE_CONFIG_DIR=str(profile_dir),
+        HOME=str(profile_dir),
+        USERPROFILE=str(profile_dir),
+        PYTHONIOENCODING='utf-8',
+    )
+    if ':' in token and not token.startswith('KGAT_'):
+        user, key = token.split(':', 1)
+        env['KAGGLE_USERNAME'] = user.strip()
+        env['KAGGLE_KEY'] = key.strip()
+    else:
+        env['KAGGLE_API_TOKEN'] = token
+    return env
+
+
+def validate_token(token):
+    """Verify a Kaggle token in an isolated temp config dir and return its username."""
+    cli = ensure_kaggle_cli(auto_install=False)
+    with tempfile.TemporaryDirectory(prefix='kinfer-kaggle-') as profile:
+        env = _account_env(token, profile)
+        res = subprocess.run(
+            [cli, 'config', 'view'], env=env, capture_output=True, text=True,
+            encoding='utf-8', errors='replace', timeout=60,
+        )
+        match = re.search(r'(?im)^\s*-\s*username:\s*(\S+)', res.stdout)
+        if res.returncode or not match or match.group(1) == 'None':
+            detail = redact_secrets(res.stderr or res.stdout).strip()[-400:]
+            raise RuntimeError(f'Kaggle token did not authenticate: {detail}')
+        return match.group(1)
+
+
+def run_kaggle(account, arguments, timeout=120):
+    """Run a kaggle CLI command for a numbered account in an isolated temp profile."""
+    accounts = load_accounts()
+    slot = str(account)
+    if slot not in accounts:
+        avail = ', '.join(sorted(accounts, key=int)) if accounts else 'none'
+        raise RuntimeError(f'Kaggle account {slot} is not configured (available: {avail}). Run `kinfer setup`.')
+    cli = ensure_kaggle_cli(auto_install=False)
+    token = accounts[slot]['token']
+    with tempfile.TemporaryDirectory(prefix='kinfer-kaggle-') as profile:
+        env = _account_env(token, profile)
+        username = None
+        auth = subprocess.run(
+            [cli, 'config', 'view'], env=env, capture_output=True, text=True,
+            encoding='utf-8', errors='replace', timeout=60,
+        )
+        m = re.search(r'(?im)^\s*-\s*username:\s*(\S+)', auth.stdout)
+        if auth.returncode or not m or m.group(1) == 'None':
+            raise RuntimeError(f'Kaggle account {slot} failed authentication.')
+        username = m.group(1)
+
+        proc = subprocess.Popen(
+            [cli, *arguments], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding='utf-8', errors='replace', start_new_session=True,
+        )
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            out, err = proc.communicate(timeout=10)
+        out = redact_secrets(out, accounts)
+        err = redact_secrets(err, accounts)
+        header = f'Kaggle account {slot}: {username}\n'
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out, header + err)
+
+
+def parse_gpu_remaining_hours(quota_stdout):
+    """Parse remaining GPU hours from `kaggle quota` table output."""
+    for line in quota_stdout.splitlines():
+        if re.match(r'^\s*GPU\b', line):
+            parts = line.split()
+            if len(parts) >= 4:
+                m = re.match(r'^([0-9]+(?:\.[0-9]+)?)h$', parts[2])
+                if m:
+                    return float(m.group(1))
+    return None
+
+
+def inspect_account(slot):
+    """Fetch username and live GPU quota for one account."""
+    try:
+        res = run_kaggle(slot, ['quota'], timeout=45)
+        m = re.search(r'Kaggle account\s+\S+:\s+([A-Za-z0-9_-]+)', res.stderr)
+        username = m.group(1) if m else None
+        gpu_rem = parse_gpu_remaining_hours(res.stdout)
+        return {
+            'account': str(slot),
+            'username': username,
+            'ok': res.returncode == 0 and username is not None,
+            'gpu_remaining_hours': gpu_rem,
+            'raw': res.stdout.strip(),
+        }
+    except Exception as exc:
+        return {
+            'account': str(slot),
+            'username': None,
+            'ok': False,
+            'gpu_remaining_hours': None,
+            'error': redact_secrets(str(exc)),
+        }
+
+
+def inspect_all_accounts():
+    """Fetch username and live GPU quota for all configured accounts in parallel."""
+    accounts = load_accounts()
+    slots = sorted(accounts, key=int)
+    if not slots:
+        return []
+    with ThreadPoolExecutor(max_workers=min(5, len(slots))) as pool:
+        return list(pool.map(inspect_account, slots))
+
+
+def pick_best_account(preferred=None):
+    """Pick the configured account with the most remaining GPU quota."""
+    infos = inspect_all_accounts()
+    healthy = [x for x in infos if x.get('ok') and (x.get('gpu_remaining_hours') or 0) > 0.5]
+    if not healthy:
+        healthy = [x for x in infos if x.get('ok')]
+    if not healthy:
+        raise RuntimeError('No authenticated Kaggle accounts available. Run `kinfer setup` to add an API token.')
+    if preferred and any(x['account'] == str(preferred) for x in healthy):
+        best_hours = max((x.get('gpu_remaining_hours') or 0.0) for x in healthy)
+        pref = next(x for x in healthy if x['account'] == str(preferred))
+        if (pref.get('gpu_remaining_hours') or 0.0) >= max(2.0, best_hours - 2.0):
+            return pref['account']
+    healthy.sort(key=lambda x: (x.get('gpu_remaining_hours') or -1.0), reverse=True)
+    return healthy[0]['account']

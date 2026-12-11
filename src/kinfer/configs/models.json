@@ -1,0 +1,85 @@
+{
+  "ninfer-iq4xs": {
+    "engine": "ninfer",
+    "repo": "WaveCut/Qwen4-35B-A3B-UD-IQ4_XS-NInfer-v3",
+    "revision": "6711ad66669d2fcde85dd93851dbff2268c1ac8a",
+    "model": {
+      "file": "Qwen4-35B-A3B-UD-IQ4_XS-ninfer-v3.ninfer",
+      "size": 21638727424,
+      "sha256": "459e95f6b2699530268a5c631b23ed636c5d1dfffd725198303f581694ac9edd"
+    },
+    "engram": {
+      "repo": "WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3",
+      "revision": "4ea4fc26872a7bf223138692e79fd7dc73c3d740",
+      "file": "Qwen4-35B-A3B-ngram-table-IQ4_NL-ninfer-v3.ninfer",
+      "size": 11520262144,
+      "sha256": "3e80ff27db61a06ada8e8357b68be81318159396b86e38254c9fa235d56c7c24"
+    },
+    "vision_bundled": true
+  },
+  "ninfer-q4km": {
+    "engine": "ninfer",
+    "repo": "WaveCut/Qwen4-35B-A3B-UD-Q4_K_M-NInfer-v3",
+    "revision": "fabe4f2bead1e483a14cde9d12a75fdc99666e1a",
+    "model": {
+      "file": "Qwen4-35B-A3B-UD-Q4_K_M-ninfer-v3.ninfer",
+      "size": 24811153152,
+      "sha256": "65be661e53f7dcb1c0edfe3cc9d90e28cbf06b749b9ec5da92ccae447917543b"
+    },
+    "engram": {
+      "repo": "WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3",
+      "revision": "4ea4fc26872a7bf223138692e79fd7dc73c3d740",
+      "file": "Qwen4-35B-A3B-ngram-table-IQ4_NL-ninfer-v3.ninfer",
+      "size": 11520262144,
+      "sha256": "3e80ff27db61a06ada8e8357b68be81318159396b86e38254c9fa235d56c7c24"
+    },
+    "dflash2_source": {
+      "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
+      "revision": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",
+      "weights_file": "model.safetensors",
+      "weights_size": 790326352,
+      "weights_sha256": "50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d",
+      "config_file": "config.json",
+      "config_size": 2072
+    },
+    "vision_bundled": true
+  },
+  "ninfer-iq3s": {
+    "engine": "ninfer",
+    "repo": "WaveCut/Qwen4-35B-A3B-GSQ-RCO-IQ3_S-NInfer-v3",
+    "revision": "56c082006b8f9eda15ddd3f9df28061e3ce731ec",
+    "model": {
+      "file": "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-ninfer-v3.ninfer",
+      "size": 18232594688,
+      "sha256": "94b9e2c656400b2b3d3193862b73630cc76b3cb764ae95bb43d4721dbd3280cf"
+    },
+    "engram": {
+      "repo": "WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3",
+      "revision": "4ea4fc26872a7bf223138692e79fd7dc73c3d740",
+      "file": "Qwen4-35B-A3B-ngram-table-IQ4_NL-ninfer-v3.ninfer",
+      "size": 11520262144,
+      "sha256": "3e80ff27db61a06ada8e8357b68be81318159396b86e38254c9fa235d56c7c24"
+    },
+    "vision_bundled": true,
+    "dflash2_bundled": true
+  },
+  "ninfer-iq2s": {
+    "engine": "ninfer",
+    "repo": "WaveCut/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-NInfer-v3",
+    "revision": "23e57abff7889edc8f077766549785e806778590",
+    "model": {
+      "file": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-ninfer-v3.ninfer",
+      "size": 14969385216,
+      "sha256": "dcb708bdcd8c63cf4d2d972d6065818518326ea2d96d663be535c4b940584fa1"
+    },
+    "engram": {
+      "repo": "WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3",
+      "revision": "4ea4fc26872a7bf223138692e79fd7dc73c3d740",
+      "file": "Qwen4-35B-A3B-ngram-table-IQ4_NL-ninfer-v3.ninfer",
+      "size": 11520262144,
+      "sha256": "3e80ff27db61a06ada8e8357b68be81318159396b86e38254c9fa235d56c7c24"
+    },
+    "vision_bundled": true,
+    "dflash2_bundled": true
+  }
+}

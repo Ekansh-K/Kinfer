@@ -1,0 +1,79 @@
+{
+  "experiment": "kinfer-v2-qwen4-35b-a3b",
+  "seed": 20261206,
+  "context_tokens": 65536,
+  "stretch_contexts": [131072, 262144],
+  "vision_required": true,
+  "runtime_pins": {
+    "ninfer": {
+      "repo": "iamwavecut/ninfer-all",
+      "revision": "758baa4a944deba61e605e0ac7211f5a0e672d32",
+      "prebuilt": {
+        "tag": "2026-12-08.1",
+        "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-08.1/ninfer-linux-x64-cuda12.9-sm70-75-80-86-89-758baa4a944d.tar.gz.001",
+        "sha256": "d42774a61b75ceacaf0d1600e896e8173d4a18ae6c08d56b43d3f856bbd36511"
+      },
+      "sm75_fork": {
+        "revision": "7ca9e879ab27ce3bc2067d202ec1e0bc444c4f18",
+        "patch": "configs/patches/ninfer-sm75-opt.patch",
+        "prebuilt": {
+          "tag": "v2.1.0-sm75",
+          "url": "https://github.com/Ekansh-K/Kinfer/releases/download/v2.1.0-sm75/ninfer-runtime.tar.gz",
+          "sha256": "c72ea6375e68d69622f08ec0135df849c46f90caade07e2e357f2fc39fd07358",
+          "binary_sha256": "3878d5bd11aa4d0a3be97b0abe1e617a2e0f231b19f1656dbac3a24b4db886f8"
+        },
+        "kaggle_exports": {
+          "1": "ekanshkhullar/kinfer-v2-p4-sm75-fork-v2-r2",
+          "5": "ek0998/kinfer-v2-p4-sm75-fork-r2"
+        }
+      }
+    }
+  },
+  "packages": {
+    "evalplus": "0.3.1",
+    "huggingface_hub": "2.2.0"
+  },
+  "datasets": {
+    "mmlu_pro": {
+      "repo": "TIGER-Lab/MMLU-Pro",
+      "revision": "b189ec765aa7ed75c8acfea42df31fdae71f97be",
+      "file": "data/test-00000-of-00001.parquet"
+    },
+    "ifeval": {
+      "repo": "google-research/google-research",
+      "revision": "57183fd52c2d857aeef16d1fad15efe55aa61220"
+    },
+    "gsm8k": {
+      "repo": "openai/gsm8k",
+      "revision": "740312add88f781978c0658806c59bc2815b9866",
+      "file": "main/test-00000-of-00001.parquet"
+    }
+  },
+  "screen_counts": {
+    "humaneval": 12,
+    "mbpp": 12,
+    "mmlu_pro_per_category": 2,
+    "ifeval": 16,
+    "gsm8k": 12
+  },
+  "generation": {
+    "max_tokens": 8192,
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20,
+    "min_p": 0.0,
+    "presence_penalty": 0.0,
+    "repeat_penalty": 1.0,
+    "reasoning_effort": "high",
+    "preserve_thinking": true
+  },
+  "speed": {
+    "prompt_tokens": [512, 8192, 64512],
+    "output_tokens": 512,
+    "stretch_output_tokens": 256,
+    "short_repeats": 2,
+    "long_repeats": 1,
+    "cache_prompt": false
+  },
+  "max_job_seconds": 36000
+}

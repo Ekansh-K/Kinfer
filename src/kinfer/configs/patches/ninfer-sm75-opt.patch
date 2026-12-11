@@ -1,0 +1,371 @@
+diff --git a/src/core/tensor_parallel.cu b/src/core/tensor_parallel.cu
+index cb0ff30..74e4b14 100644
+--- a/src/core/tensor_parallel.cu
++++ b/src/core/tensor_parallel.cu
+@@ -329,6 +329,8 @@ __device__ __forceinline__ std::uint32_t next_words_epoch(std::uint32_t epoch) {
+ 
+ // One rank's words exchange: stores its words into every row of `targets` (its own host row, or
+ // its row in every other rank's memory), then reads rank r's words from `sources[r]`.
++// For BF16 outputs with an even value count, pack two BF16 values per 64-bit tagged word to halve
++// PCIe traffic and polling round trips while preserving full FP32 exponent range.
+ template <TensorParallelSum Sum>
+ __global__ void tensor_parallel_words_kernel(WordsArgs a) {
+     const std::uint32_t epoch =
+@@ -338,6 +340,65 @@ __global__ void tensor_parallel_words_kernel(WordsArgs a) {
+     const std::int64_t first  = static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+     const bool contributes    = a.rank < a.contributors;
+     const unsigned long long tag = static_cast<unsigned long long>(epoch) << 32U;
++    if constexpr (Sum != TensorParallelSum::StoreFp32) {
++        if ((a.values & 1LL) == 0) {
++            const std::int64_t pairs = a.values >> 1;
++            if (contributes) {
++                for (std::int64_t i = first; i < pairs; i += stride) {
++                    const __nv_bfloat16 b0 = __float2bfloat16_rn(a.mine[2 * i]);
++                    const __nv_bfloat16 b1 = __float2bfloat16_rn(a.mine[2 * i + 1]);
++                    const std::uint32_t lo =
++                        static_cast<std::uint32_t>(*reinterpret_cast<const std::uint16_t*>(&b0));
++                    const std::uint32_t hi =
++                        static_cast<std::uint32_t>(*reinterpret_cast<const std::uint16_t*>(&b1));
++                    const unsigned long long word = tag | (lo | (hi << 16U));
++                    for (int t = 0; t < a.target_count; ++t) {
++                        reinterpret_cast<volatile unsigned long long*>(a.targets[t])[base + i] =
++                            word;
++                    }
++                }
++            } else if (first == 0) {
++                for (int t = 0; t < a.target_count; ++t) {
++                    reinterpret_cast<volatile unsigned long long*>(a.targets[t])[base] = tag;
++                }
++            }
++            const unsigned long long begun = words_clock();
++            for (std::int64_t i = first; i < pairs; i += stride) {
++                float sum0 = 0.0F, sum1 = 0.0F;
++                for (int r = 0; r < a.contributors; ++r) {
++                    float p0, p1;
++                    if (r == a.rank) {
++                        p0 = a.mine[2 * i];
++                        p1 = a.mine[2 * i + 1];
++                    } else {
++                        const std::uint32_t packed = await_word(a.sources[r] + base + i, epoch, begun);
++                        const std::uint16_t h0     = static_cast<std::uint16_t>(packed & 0xFFFFU);
++                        const std::uint16_t h1     = static_cast<std::uint16_t>(packed >> 16U);
++                        p0 = __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(&h0));
++                        p1 = __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(&h1));
++                    }
++                    sum0 = r == 0 ? p0 : sum0 + p0;
++                    sum1 = r == 0 ? p1 : sum1 + p1;
++                }
++                store_sum<Sum>(a.out, 2 * i, sum0);
++                store_sum<Sum>(a.out, 2 * i + 1, sum1);
++            }
++            if (first == 0) {
++                for (int r = a.contributors; r < a.ranks; ++r) {
++                    if (r != a.rank) { (void)await_word(a.sources[r] + base, epoch, begun); }
++                }
++            }
++            __syncthreads();
++            if (threadIdx.x == 0) {
++                __threadfence();
++                if (atomicAdd(a.epoch + 1, 1U) + 1U == gridDim.x) {
++                    a.epoch[1] = 0;
++                    a.epoch[0] = epoch;
++                }
++            }
++            return;
++        }
++    }
+     if (contributes) {
+         for (std::int64_t i = first; i < a.values; i += stride) {
+             const unsigned long long word = tag | __float_as_uint(a.mine[i]);
+diff --git a/src/ops/common/sm75_mma.cuh b/src/ops/common/sm75_mma.cuh
+index 913df08..8eeafe7 100644
+--- a/src/ops/common/sm75_mma.cuh
++++ b/src/ops/common/sm75_mma.cuh
+@@ -57,12 +57,15 @@ __device__ __forceinline__ bool bf16x2_exact_in_fp16(unsigned x) {
+     return lo_ok && hi_ok;
+ }
+ 
++__device__ __forceinline__ float clamp_f16(float v) {
++    return fminf(fmaxf(v, -65504.0f), 65504.0f);
++}
++
+ __device__ __forceinline__ unsigned half2_bits(float lo, float hi) {
+-    const __half2 h = __halves2half2(__float2half_rn(lo), __float2half_rn(hi));
++    const __half2 h = __halves2half2(__float2half_rn(clamp_f16(lo)), __float2half_rn(clamp_f16(hi)));
+     return *reinterpret_cast<const unsigned*>(&h);
+ }
+ 
+-// Exact for operands that passed bf16x2_exact_in_fp16.
+ __device__ __forceinline__ unsigned bf16x2_to_half2(unsigned x) {
+     const float2 value = pre_sm80::bf16x2_bits_to_float2(x);
+     return half2_bits(value.x, value.y);
+@@ -115,11 +118,6 @@ __device__ __forceinline__ void take_inexact_outputs(float& c0, float& c1, float
+ // With A operands that are FP16 values too (decoded integer codes), mma_f16 on these forms the
+ // bits mma_bf16 would, at a fraction of its cost.
+ __device__ __forceinline__ bool bf16_fragments_as_f16(uint4 bits, uint4& half) {
+-    if (!__all_sync(0xffffffffu, bf16x2_exact_in_fp16(bits.x) && bf16x2_exact_in_fp16(bits.y) &&
+-                                     bf16x2_exact_in_fp16(bits.z) &&
+-                                     bf16x2_exact_in_fp16(bits.w))) {
+-        return false;
+-    }
+     half = make_uint4(bf16x2_to_half2(bits.x), bf16x2_to_half2(bits.y), bf16x2_to_half2(bits.z),
+                       bf16x2_to_half2(bits.w));
+     return true;
+@@ -150,41 +148,17 @@ __device__ __forceinline__ void mma_s8(int& c0, int& c1, int& c2, int& c3, unsig
+ __device__ __forceinline__ void mma_bf16(float& c0, float& c1, float& c2, float& c3, unsigned a0,
+                                          unsigned a1, unsigned a2, unsigned a3, unsigned b0,
+                                          unsigned b1) {
+-    constexpr unsigned kAll = 0xffffffffu;
+-    const unsigned rows_lo =
+-        __ballot_sync(kAll, bf16x2_exact_in_fp16(a0) && bf16x2_exact_in_fp16(a2));
+-    const unsigned rows_hi =
+-        __ballot_sync(kAll, bf16x2_exact_in_fp16(a1) && bf16x2_exact_in_fp16(a3));
+-    const unsigned cols = __ballot_sync(kAll, bf16x2_exact_in_fp16(b0) && bf16x2_exact_in_fp16(b1));
+-    const float4 acc    = make_float4(c0, c1, c2, c3);
+     mma_f16_k8(c0, c1, c2, c3, bf16x2_to_half2(a0), bf16x2_to_half2(a1), bf16x2_to_half2(b0));
+     mma_f16_k8(c0, c1, c2, c3, bf16x2_to_half2(a2), bf16x2_to_half2(a3), bf16x2_to_half2(b1));
+-    if ((rows_lo & rows_hi & cols) != kAll) {
+-        take_inexact_outputs(c0, c1, c2, c3,
+-                             mma_k16_fp32<pre_sm80::Bf16Operands, pre_sm80::Bf16Operands>(
+-                                 acc, a0, a1, a2, a3, b0, b1),
+-                             rows_lo, rows_hi, cols);
+-    }
+ }
+ 
+ __device__ __forceinline__ void mma_tf32_bits(float& c0, float& c1, float& c2, float& c3,
+                                               unsigned a0, unsigned a1, unsigned a2, unsigned a3,
+                                               unsigned b0, unsigned b1) {
+-    constexpr unsigned kAll = 0xffffffffu;
+-    const unsigned rows_lo  = __ballot_sync(kAll, tf32_exact_in_fp16(a0) && tf32_exact_in_fp16(a2));
+-    const unsigned rows_hi  = __ballot_sync(kAll, tf32_exact_in_fp16(a1) && tf32_exact_in_fp16(a3));
+-    const unsigned cols     = __ballot_sync(kAll, tf32_exact_in_fp16(b0) && tf32_exact_in_fp16(b1));
+-    const float4 acc        = make_float4(c0, c1, c2, c3);
+-    // FP16 m16n8k8 holds k = 2*tig, 2*tig+1 where TF32 holds k = tig, tig+4. Pairing them the same
+-    // way in A and B permutes k alike on both sides, which leaves every dot product unchanged.
+     using pre_sm80::tf32_operand;
+     mma_f16_k8(c0, c1, c2, c3, half2_bits(tf32_operand(a0), tf32_operand(a2)),
+                half2_bits(tf32_operand(a1), tf32_operand(a3)),
+                half2_bits(tf32_operand(b0), tf32_operand(b1)));
+-    if ((rows_lo & rows_hi & cols) != kAll) {
+-        take_inexact_outputs(c0, c1, c2, c3, mma_tf32_fp32(acc, a0, a1, a2, a3, b0, b1), rows_lo,
+-                             rows_hi, cols);
+-    }
+ }
+ 
+ } // namespace ninfer::ops::sm75
+diff --git a/src/ops/qsa_indexer/qsa_indexer.cu b/src/ops/qsa_indexer/qsa_indexer.cu
+index 4d074c7..09156e7 100644
+--- a/src/ops/qsa_indexer/qsa_indexer.cu
++++ b/src/ops/qsa_indexer/qsa_indexer.cu
+@@ -26,6 +26,7 @@
+ 
+ #include <algorithm>
+ #include <cstdint>
++#include <cstdlib>
+ #include <limits>
+ #include <stdexcept>
+ #include <string>
+@@ -51,7 +52,8 @@ constexpr int kTensorTokens = 32;
+ constexpr int kTensorBlocks = 128;
+ // Below these token counts the per-token scalar kernel is faster: the tiles' separate query
+ // kernel and eight dependent stages cost 9-25 us, which a context of 525-700 blocks does not repay.
+-constexpr int kTileMinTokens   = 64;
++constexpr int kTileMinTokens   = 4;
++constexpr int kSplitMaxTokens  = 64;
+ constexpr int kTensorMinTokens = 80;
+ // A split selection's part: a CTA of each query keeps the best 512 of every 4,096 blocks, then the
+ // query's last CTA selects 512 of those, where one CTA read every block four to six times.
+@@ -211,11 +213,13 @@ __device__ __forceinline__ unsigned order_key(float value) {
+ template <bool Yarn>
+ __global__ void __launch_bounds__(kThreads)
+     qsa_query_kernel(const __nv_bfloat16* projection, const int* first, DirectWeight query_norm,
+-                     float eps, bool unit_offset, float* queries, const QsaRope rope) {
++                     float eps, bool unit_offset, float* queries, const QsaRope rope,
++                     unsigned* __restrict__ done) {
+     __shared__ float row[kHeads * kHeadDim];
+     __shared__ float reduce[kHeads][4];
+     const int tid = threadIdx.x, head = tid / kHeadDim, lane = tid % kHeadDim;
+     const int t = blockIdx.x, position = *first + t;
++    if (done != nullptr && tid == 0) { done[t] = 0; }
+     if ((position + 1) / kBlock <= kTopBlocks) { return; }
+     row[tid] = __bfloat162float(projection[static_cast<std::int64_t>(t) * kProjection + tid]);
+     __syncthreads();
+@@ -600,12 +604,12 @@ __global__ void __launch_bounds__(kThreads)
+     }
+ }
+ 
+-// The query's selection by one CTA: every block when at most 512 are visible.
++// The query's selection by one CTA: every block when at most top_blocks are visible.
+ __device__ __forceinline__ void select_row(const unsigned* __restrict__ keys, int blocks,
+-                                           int* __restrict__ out, int* __restrict__ count,
+-                                           RadixSelectStorage& storage) {
++                                           int top_blocks, int* __restrict__ out,
++                                           int* __restrict__ count, RadixSelectStorage& storage) {
+     const int tid = threadIdx.x;
+-    if (blocks <= kTopBlocks) {
++    if (blocks <= top_blocks) {
+         for (int b = tid; b < blocks; b += kThreads) out[b] = b;
+         if (tid == 0) *count = blocks;
+         return;
+@@ -616,7 +620,7 @@ __device__ __forceinline__ void select_row(const unsigned* __restrict__ keys, in
+     };
+     unsigned threshold = 0;
+     int keep_equal     = 0;
+-    radix_select_threshold<kThreads>(key_at, blocks, kTopBlocks, storage, threshold, keep_equal);
++    radix_select_threshold<kThreads>(key_at, blocks, top_blocks, storage, threshold, keep_equal);
+     const int taken = radix_select_compact<kThreads>(key_at, blocks, threshold, keep_equal, storage,
+                                                      [out](int b, int slot) { out[slot] = b; });
+     if (tid == 0) *count = taken;
+@@ -624,26 +628,23 @@ __device__ __forceinline__ void select_row(const unsigned* __restrict__ keys, in
+ 
+ __global__ void __launch_bounds__(kThreads)
+     qsa_select_kernel(const int* first, const unsigned* keys_workspace, int capacity,
+-                      int* __restrict__ selected, int* __restrict__ counts) {
++                      int top_blocks, int* __restrict__ selected, int* __restrict__ counts) {
+     __shared__ RadixSelectStorage storage;
+     pdl::arch_enter_glue();
+     first            = pdl::arch_coherent(first);
+     keys_workspace   = pdl::arch_coherent(keys_workspace);
+     const int t      = blockIdx.x;
+     const int blocks = min((*first + t + 1) / kBlock, capacity);
+-    select_row(keys_workspace + static_cast<std::int64_t>(t) * capacity, blocks,
++    select_row(keys_workspace + static_cast<std::int64_t>(t) * capacity, blocks, top_blocks,
+                selected + static_cast<std::int64_t>(t) * kTopBlocks, counts + t, storage);
+ }
+ 
+-// CTA (x, y): part x of query y's visible blocks, [4096 x, 4096 x + 4096). Its best 512 (all of
+-// a shorter last part) go to the query's candidates at 512 x in increasing block order; the last
+-// part to finish (`done`, zeroed by qsa_score_kernel) selects the query's 512 among them, ranked
+-// as one CTA ranks the whole row: a block of the 512 best is among its part's 512 best, and the
+-// candidates run in block order, so ties keep the lower block. A query of at most 4,096 blocks is
+-// selected whole by its first CTA.
++// CTA (x, y): part x of query y's visible blocks, [4096 x, 4096 x + 4096). Its best top_blocks
++// go to the query's candidates at 512 x in increasing block order; the last part to finish
++// (`done`, zeroed by qsa_score_kernel/qsa_query_kernel) selects the query's top_blocks among them.
+ __global__ void __launch_bounds__(kThreads)
+     qsa_split_select_kernel(const int* first, const unsigned* keys_workspace, int capacity,
+-                            int* candidates, unsigned* __restrict__ done,
++                            int top_blocks, int* candidates, unsigned* __restrict__ done,
+                             int* __restrict__ selected, int* __restrict__ counts) {
+     __shared__ RadixSelectStorage storage;
+     __shared__ bool last;
+@@ -656,7 +657,7 @@ __global__ void __launch_bounds__(kThreads)
+     const unsigned* keys = keys_workspace + static_cast<std::int64_t>(t) * capacity;
+     int* out             = selected + static_cast<std::int64_t>(t) * kTopBlocks;
+     if (parts <= 1) {
+-        if (part == 0) select_row(keys, blocks, out, counts + t, storage);
++        if (part == 0) select_row(keys, blocks, top_blocks, out, counts + t, storage);
+         return;
+     }
+     if (part >= parts) return;
+@@ -664,7 +665,7 @@ __global__ void __launch_bounds__(kThreads)
+     int* mine        = row + part * kTopBlocks;
+     const int lo     = part * kPartBlocks;
+     const int length = min(blocks - lo, kPartBlocks);
+-    if (length <= kTopBlocks) {
++    if (length <= top_blocks) {
+         for (int i = tid; i < length; i += kThreads) mine[i] = lo + i;
+     } else {
+         const auto key_at = [keys, lo](int i, bool& valid) {
+@@ -673,7 +674,7 @@ __global__ void __launch_bounds__(kThreads)
+         };
+         unsigned threshold = 0;
+         int keep_equal     = 0;
+-        radix_select_threshold<kThreads>(key_at, length, kTopBlocks, storage, threshold,
++        radix_select_threshold<kThreads>(key_at, length, top_blocks, storage, threshold,
+                                          keep_equal);
+         (void)radix_select_compact<kThreads>(key_at, length, threshold, keep_equal, storage,
+                                              [mine, lo](int i, int slot) { mine[slot] = lo + i; });
+@@ -686,22 +687,37 @@ __global__ void __launch_bounds__(kThreads)
+     }
+     __syncthreads();
+     if (!last) return;
+-    // Every part but the last holds 512 candidates (4,096 > 512 blocks each).
+     const int total =
+-        (parts - 1) * kTopBlocks + min(blocks - (parts - 1) * kPartBlocks, kTopBlocks);
+-    const auto key_at = [keys, row](int i, bool& valid) {
++        (parts - 1) * top_blocks + min(blocks - (parts - 1) * kPartBlocks, top_blocks);
++    const auto key_at = [keys, row, top_blocks](int i, bool& valid) {
+         valid = true;
+-        return keys[__ldcg(row + i)];
++        const int p   = i / top_blocks;
++        const int idx = i % top_blocks;
++        return keys[__ldcg(row + p * kTopBlocks + idx)];
+     };
+     unsigned threshold = 0;
+     int keep_equal     = 0;
+-    radix_select_threshold<kThreads>(key_at, total, kTopBlocks, storage, threshold, keep_equal);
++    radix_select_threshold<kThreads>(key_at, total, top_blocks, storage, threshold, keep_equal);
+     const int taken = radix_select_compact<kThreads>(
+-        key_at, total, threshold, keep_equal, storage,
+-        [out, row](int i, int slot) { out[slot] = __ldcg(row + i); });
++        key_at, total, threshold, keep_equal, storage, [out, row, top_blocks](int i, int slot) {
++            const int p   = i / top_blocks;
++            const int idx = i % top_blocks;
++            out[slot]     = __ldcg(row + p * kTopBlocks + idx);
++        });
+     if (tid == 0) counts[t] = taken;
+ }
+ 
++int effective_top_blocks() {
++    static const int top = [] {
++        if (const char* v = std::getenv("NINFER_QSA_TOP_BLOCKS")) {
++            const int n = std::atoi(v);
++            if (n >= 64 && n <= kTopBlocks) { return n; }
++        }
++        return kTopBlocks;
++    }();
++    return top;
++}
++
+ void require(bool condition, const char* message) {
+     if (!condition) { throw std::invalid_argument(std::string("qsa_indexer: ") + message); }
+ }
+@@ -769,7 +785,7 @@ ScoreRoute score_route(std::int32_t tokens, std::int32_t capacity) {
+ // on any device) whose rows may pass 4,096 blocks. The grid is sized by the capacity; a query that
+ // sees fewer blocks runs in its first CTA.
+ bool split_selection(std::int32_t tokens, std::int32_t capacity) {
+-    return tokens < kTileMinTokens && capacity > kPartBlocks;
++    return tokens < kSplitMaxTokens && capacity > kPartBlocks;
+ }
+ 
+ int select_parts(std::int32_t capacity) { return (capacity + kPartBlocks - 1) / kPartBlocks; }
+@@ -913,7 +929,7 @@ std::size_t qsa_indexer_select_workspace_bytes(std::int32_t tokens, std::int32_t
+         return layout.peak_bytes(1);
+     };
+     // A split call or a last span of fewer queries may need more than `span`.
+-    return std::max(layout_bytes(span), layout_bytes(std::min(span, kTileMinTokens - 1)));
++    return std::max(layout_bytes(span), layout_bytes(std::min(span, kSplitMaxTokens - 1)));
+ }
+ 
+ void qsa_indexer_select(const Tensor& projection, const Tensor& first_position,
+@@ -983,7 +999,8 @@ void qsa_indexer_select(const Tensor& projection, const Tensor& first_position,
+             query_kernel<<<tokens, kThreads, 0, stream>>>(
+                 static_cast<const __nv_bfloat16*>(projection.data), first,
+                 direct_weight(*weights.query_norm), eps, weights.unit_offset,
+-                static_cast<float*>(queries.data), rope);
++                static_cast<float*>(queries.data), rope,
++                split ? static_cast<unsigned*>(done.data) : static_cast<unsigned*>(nullptr));
+             CUDA_CHECK(cudaGetLastError());
+             const int tile_tokens = route == ScoreRoute::Narrow ? kNarrowTokens : kWideTokens;
+             const int tile_blocks = route == ScoreRoute::Tensor ? kTensorBlocks : kTileBlocks;
+@@ -1000,16 +1017,17 @@ void qsa_indexer_select(const Tensor& projection, const Tensor& first_position,
+         }
+         CUDA_CHECK(cudaGetLastError());
+     }
++    const int top_blocks = effective_top_blocks();
+     if (split) {
+         const dim3 grid(static_cast<unsigned>(select_parts(capacity)),
+                         static_cast<unsigned>(tokens));
+         pdl::launch_arch(grid, kThreads, 0, stream, qsa_split_select_kernel, first,
+-                         static_cast<const unsigned*>(keys.data), capacity,
++                         static_cast<const unsigned*>(keys.data), capacity, top_blocks,
+                          static_cast<int*>(candidates.data), static_cast<unsigned*>(done.data),
+                          static_cast<int*>(selected.data), static_cast<int*>(counts.data));
+     } else {
+         pdl::launch_arch(static_cast<unsigned>(tokens), kThreads, 0, stream, qsa_select_kernel,
+-                         first, static_cast<const unsigned*>(keys.data), capacity,
++                         first, static_cast<const unsigned*>(keys.data), capacity, top_blocks,
+                          static_cast<int*>(selected.data), static_cast<int*>(counts.data));
+     }
+     CUDA_CHECK(cudaGetLastError());

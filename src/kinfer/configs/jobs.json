@@ -1,0 +1,231 @@
+{
+  "phase2-ninfer-iq4xs": {
+    "account": "5",
+    "owner": "ek0998",
+    "slug": "kinfer-v2-p2-ninfer-iq4xs",
+    "title": "Kinfer V2 P2 NInfer IQ4XS",
+    "mode": "phase2_ninfer_iq4xs",
+    "engine": "ninfer",
+    "model": "ninfer-iq4xs",
+    "quality": true,
+    "vision": true
+  },
+  "phase2-ninfer-q4km": {
+    "account": "2",
+    "owner": "khullarekansh",
+    "slug": "kinfer-v2-p2-ninfer-q4km-v2",
+    "title": "Kinfer V2 P2 NInfer Q4KM V2",
+    "mode": "phase2_ninfer_q4km",
+    "engine": "ninfer",
+    "model": "ninfer-q4km",
+    "quality": true,
+    "vision": true
+  },
+  "phase2-ninfer-iq3s": {
+    "account": "3",
+    "owner": "ekanshgit",
+    "slug": "kinfer-v2-p2-ninfer-iq3s",
+    "title": "Kinfer V2 P2 NInfer IQ3S",
+    "mode": "phase2_ninfer_iq3s_dflash2",
+    "engine": "ninfer",
+    "model": "ninfer-iq3s",
+    "quality": true,
+    "vision": true
+  },
+  "phase3-quality-preset": {
+    "account": "1",
+    "owner": "ekanshkhullar",
+    "slug": "kinfer-v2-p3-quality-preset-r2",
+    "title": "Kinfer V2 P3 Quality Preset R2",
+    "mode": "phase3_quality_preset",
+    "engine": "ninfer",
+    "model": "ninfer-q4km",
+    "attach_dflash2": true,
+    "quality": false,
+    "vision": true
+  },
+  "phase3-fast-preset": {
+    "account": "5",
+    "owner": "ek0998",
+    "slug": "kinfer-v2-p3-fast-preset-r3",
+    "title": "Kinfer V2 P3 Fast Preset R3",
+    "mode": "phase3_fast_preset",
+    "engine": "ninfer",
+    "model": "ninfer-iq3s",
+    "quality": false,
+    "vision": true
+  },
+  "phase4-quality-sweep": {
+    "account": "1",
+    "owner": "ekanshkhullar",
+    "slug": "kinfer-v2-p4-quality-sweep-r2",
+    "title": "Kinfer V2 P4 Quality Sweep R2",
+    "mode": "phase4_quality_sweep",
+    "engine": "ninfer",
+    "model": "ninfer-q4km",
+    "attach_dflash2": true,
+    "quality": false,
+    "vision": true
+  },
+  "phase4-quality-q4km-drafter": {
+    "account": "2",
+    "owner": "khullarekansh",
+    "slug": "kinfer-v2-p4-quality-d4k-r5",
+    "title": "Kinfer V2 P4 Quality D4K R5",
+    "mode": "phase4_quality_q4km_drafter",
+    "engine": "ninfer",
+    "model": "ninfer-q4km",
+    "attach_dflash2_gguf": true,
+    "quality": false,
+    "vision": true
+  },
+  "phase4-fast-sweep": {
+    "account": "3",
+    "owner": "ekanshgit",
+    "slug": "kinfer-v2-p4-fast-sweep",
+    "title": "Kinfer V2 P4 Fast Sweep",
+    "mode": "phase4_fast_sweep",
+    "engine": "ninfer",
+    "model": "ninfer-iq3s",
+    "quality": false,
+    "vision": true
+  },
+  "phase4-iq2s-explore": {
+    "account": "4",
+    "owner": "akshitad23",
+    "slug": "kinfer-v2-p4-iq2s-explore",
+    "title": "Kinfer V2 P4 IQ2S Explore",
+    "mode": "phase4_iq2s_explore",
+    "engine": "ninfer",
+    "model": "ninfer-iq2s",
+    "quality": true,
+    "vision": true
+  },
+  "phase4-sm75-fork": {
+    "account": "5",
+    "owner": "ek0998",
+    "slug": "kinfer-v2-p4-sm75-fork-r2",
+    "title": "Kinfer V2 P4 SM75 Fork R2",
+    "mode": "phase4_sm75_fork",
+    "engine": "ninfer",
+    "model": "ninfer-iq3s",
+    "ninfer_patch": "configs/patches/ninfer-sm75-opt.patch",
+    "ninfer_source_revision": "7ca9e879ab27ce3bc2067d202ec1e0bc444c4f18",
+    "export_runtime": true,
+    "quality": false,
+    "vision": true
+  },
+  "phase4-fast-v2": {
+    "account": "3",
+    "owner": "ekanshgit",
+    "slug": "kinfer-v2-p4-fast-v2",
+    "title": "Kinfer V2 P4 Fast V2",
+    "mode": "phase4_fast_v2",
+    "engine": "ninfer",
+    "model": "ninfer-iq3s",
+    "quality": false,
+    "vision": true
+  },
+  "phase4-quality-v2": {
+    "account": "2",
+    "owner": "khullarekansh",
+    "slug": "kinfer-v2-p4-quality-v2",
+    "title": "Kinfer V2 P4 Quality V2",
+    "mode": "phase4_quality_v2",
+    "engine": "ninfer",
+    "model": "ninfer-q4km",
+    "attach_dflash2": true,
+    "quality": false,
+    "vision": true
+  },
+  "phase4-sm75-fork-v2": {
+    "account": "1",
+    "owner": "ekanshkhullar",
+    "slug": "kinfer-v2-p4-sm75-fork-v2-r2",
+    "title": "Kinfer V2 P4 SM75 Fork V2 R2",
+    "mode": "phase4_sm75_fork_v2",
+    "engine": "ninfer",
+    "model": "ninfer-iq2s",
+    "ninfer_patch": "configs/patches/ninfer-sm75-opt-v2.patch",
+    "ninfer_source_revision": "7ca9e879ab27ce3bc2067d202ec1e0bc444c4f18",
+    "export_runtime": true,
+    "quality": true,
+    "vision": true
+  },
+  "phase4-iq2s-v2": {
+    "account": "4",
+    "owner": "akshitad23",
+    "slug": "kinfer-v2-p4-iq2s-v2-r2",
+    "title": "Kinfer V2 P4 IQ2S V2 R2",
+    "mode": "phase4_iq2s_v2",
+    "engine": "ninfer",
+    "model": "ninfer-iq2s",
+    "quality": false,
+    "vision": true
+  },
+  "phase4-quality-highp": {
+    "account": "2",
+    "owner": "khullarekansh",
+    "slug": "kinfer-v2-p4-quality-highp-r2",
+    "title": "Kinfer V2 P4 Quality HighP R2",
+    "mode": "phase4_quality_highp",
+    "engine": "ninfer",
+    "model": "ninfer-q4km",
+    "attach_dflash2": true,
+    "quality": false,
+    "vision": true
+  },
+  "phase4-fast-highp": {
+    "account": "3",
+    "owner": "ekanshgit",
+    "slug": "kinfer-v2-p4-fast-highp-r2",
+    "title": "Kinfer V2 P4 Fast HighP R2",
+    "mode": "phase4_fast_highp",
+    "engine": "ninfer",
+    "model": "ninfer-iq3s",
+    "quality": false,
+    "vision": true
+  },
+  "phase4-iq2s-highp": {
+    "account": "4",
+    "owner": "akshitad23",
+    "slug": "kinfer-v2-p4-iq2s-highp-r6",
+    "title": "Kinfer V2 P4 IQ2S HighP R6",
+    "mode": "phase4_iq2s_highp",
+    "engine": "ninfer",
+    "model": "ninfer-iq2s",
+    "quality": false,
+    "vision": true
+  },
+  "phase4-sm75-quality-final": {
+    "account": "5",
+    "owner": "ek0998",
+    "slug": "kinfer-v2-p4-sm75-quality-final-r2",
+    "title": "Kinfer V2 P4 SM75 Quality Final R2",
+    "mode": "phase4_sm75_quality_final",
+    "engine": "ninfer",
+    "model": "ninfer-q4km",
+    "attach_dflash2": true,
+    "ninfer_source_revision": "7ca9e879ab27ce3bc2067d202ec1e0bc444c4f18",
+    "kernel_sources": [
+      "ek0998/kinfer-v2-p4-sm75-fork-r2"
+    ],
+    "quality": false,
+    "vision": true
+  },
+  "phase4-sm75-iq2s-final": {
+    "account": "1",
+    "owner": "ekanshkhullar",
+    "slug": "kinfer-v2-p4-sm75-iq2s-final",
+    "title": "Kinfer V2 P4 SM75 IQ2S Final",
+    "mode": "phase4_sm75_iq2s_final",
+    "engine": "ninfer",
+    "model": "ninfer-iq2s",
+    "ninfer_source_revision": "7ca9e879ab27ce3bc2067d202ec1e0bc444c4f18",
+    "kernel_sources": [
+      "ekanshkhullar/kinfer-v2-p4-sm75-fork-v2-r2"
+    ],
+    "quality": false,
+    "vision": true
+  }
+}

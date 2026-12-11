@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kinfer"
+version = "2.1.0"
+description = "Qwen4-35B-A3B multimodal OpenAI-compatible inference server on Kaggle dual T4 GPUs"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["kaggle>=1.7"]
+
+[project.scripts]
+kinfer = "kinfer.cli:main"
+kinfer-serve = "kinfer.serve:main"
+kinfer-ctl = "kinfer.control:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+kinfer = ["configs/*.json", "configs/patches/*.patch"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

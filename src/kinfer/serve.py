@@ -1,0 +1,258 @@
+"""Serve multimodal Qwen4-35B-A3B on Kaggle dual T4 GPUs via NInfer v3 presets."""
+import argparse
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import threading
+import time
+
+from .common import config_path, enforce_context, enforce_sm75_kv, event, read_json, redact_args, write_json
+from .engines import attach_dflash2_q8_0, build_engine, create_server, download_model_bundle, environment
+from .tunnel import CloudflareTunnel
+
+
+FAST_SM75_ENV = {
+    'NINFER_GDN_TWO_STAGE': '1',
+    'NINFER_PROMPT_FAST': '1',
+    'NINFER_PROMPT_PV_F16': '1',
+    'NINFER_SMALLT_PV_F16': '1',
+}
+
+PRESETS = {
+    'quality': {
+        'model': 'ninfer-q4km',
+        'split': 'tensor',
+        'tensor_split': '44,56',
+        'spec_type': 'dflash2',
+        'draft': 7,
+        'draft_min_p': 0.65,
+        'lookup_ngram': 0,
+        'lookup_draft_tokens': 7,
+        'tp_prompt_partials': 'bf16',
+        'ubatch_by_ctx': {65536: 2048, 131072: 2048, 262144: 512},
+        'kv_by_ctx': {65536: 'int8', 131072: 'rk8v4', 262144: 'rk4v4'},
+        'env': FAST_SM75_ENV,
+    },
+    'fast': {
+        'model': 'ninfer-iq2s',
+        'split': 'tensor',
+        'tensor_split': '44,56',
+        'spec_type': 'dflash2',
+        'draft': 7,
+        'draft_min_p': 0.75,
+        'lookup_ngram': 0,
+        'lookup_draft_tokens': 7,
+        'tp_prompt_partials': 'bf16',
+        'ubatch_by_ctx': {65536: 2048, 131072: 2048, 262144: 2048},
+        'kv_by_ctx': {65536: 'rk4v4', 131072: 'rk4v4', 262144: 'rk4v4'},
+        'env': FAST_SM75_ENV,
+    },
+}
+
+
+def _select_by_context(table, context, fallback):
+    for limit in sorted(table):
+        if context <= limit:
+            return table[limit]
+    return table[max(table)] if table else fallback
+
+
+def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv=None,
+            spec_type=None, draft=None, draft_min_p=None, tensor_split=None,
+            ubatch=None, lookup_ngram=None, lookup_draft_tokens=None,
+            tp_prompt_partials=None, qsa_top_blocks=None, prefix_reuse=True, vision=True,
+            vision_residency='overlay', host='127.0.0.1', port=8080,
+            served_model_name='kinfer', api_key=None, cors=False):
+    enforce_context(context)
+    if preset not in PRESETS:
+        raise ValueError(f'Unknown preset {preset}; choose from {sorted(PRESETS)}')
+    base = PRESETS[preset]
+    protocol = read_json(config_path('protocol.json', root))
+    models = read_json(config_path('models.json', root))
+    chosen_model = model_id or base['model']
+    if chosen_model not in models:
+        raise ValueError(f'Unknown model {chosen_model}; choose from {sorted(models)}')
+    spec = models[chosen_model]
+    resolved_kv = kv or _select_by_context(base['kv_by_ctx'], context, 'int8')
+    enforce_sm75_kv(resolved_kv)
+    resolved_split = split or base['split']
+    resolved_spec = spec_type or base['spec_type']
+    resolved_draft = base['draft'] if draft is None else int(draft)
+    resolved_min_p = base['draft_min_p'] if draft_min_p is None else float(draft_min_p)
+    resolved_tsplit = tensor_split if tensor_split is not None else base['tensor_split']
+    resolved_ubatch = ubatch if ubatch is not None else _select_by_context(base['ubatch_by_ctx'], context, None)
+    resolved_lookup = base['lookup_ngram'] if lookup_ngram is None else int(lookup_ngram)
+    resolved_lookup_tokens = base['lookup_draft_tokens'] if lookup_draft_tokens is None else int(lookup_draft_tokens)
+    resolved_partials = tp_prompt_partials or base['tp_prompt_partials']
+
+    profile = {
+        'id': f'serve-{preset}-{chosen_model}-{resolved_kv}-{resolved_spec}d{resolved_draft}',
+        'preset': preset,
+        'host': host,
+        'port': int(port),
+        'served_model_name': served_model_name,
+        'split': resolved_split,
+        'tensor_split': resolved_tsplit,
+        'kv': resolved_kv,
+        'spec_type': resolved_spec,
+        'draft': resolved_draft,
+        'context_tokens': context,
+        'vision': vision,
+        'vision_residency': vision_residency,
+        'tp_prompt_partials': resolved_partials,
+        'prefix_reuse': bool(prefix_reuse),
+    }
+    if api_key:
+        profile['api_key'] = str(api_key)
+    if cors:
+        profile['cors'] = True
+    if resolved_ubatch:
+        profile['ubatch'] = resolved_ubatch
+    if resolved_draft > 0:
+        profile['draft_min_p'] = resolved_min_p
+    if resolved_lookup > 0:
+        profile['lookup_ngram'] = resolved_lookup
+        profile['lookup_draft_tokens'] = resolved_lookup_tokens
+    env = dict(base.get('env') or {})
+    if qsa_top_blocks is not None:
+        env['NINFER_QSA_TOP_BLOCKS'] = str(int(qsa_top_blocks))
+    if env:
+        profile['env'] = env
+    return spec['engine'], spec, profile, protocol
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--preset', choices=sorted(PRESETS), default='quality',
+                   help='quality (UD-Q4_K_M + DFlash2 d7, 85.0% quality) or fast (GSQ-RCO-IQ2_S + DFlash2 d7, 81.25% quality, up to 182 TPS at 64K)')
+    p.add_argument('--model', help='Override model key from configs/models.json')
+    p.add_argument('--root', type=Path, default=None, help='Optional repo root override for configs')
+    p.add_argument('--context', type=int, default=65536)
+    p.add_argument('--split', choices=['layer', 'tensor'])
+    p.add_argument('--tensor-split', help='Device ratio, e.g. 44,56 or auto')
+    p.add_argument('--kv', help='KV cache dtype (fp16, int8, k8v4, rk8v4, rk4v4, rk4v4-e8)')
+    p.add_argument('--spec', choices=['none', 'mtp', 'dflash2'])
+    p.add_argument('--draft', type=int)
+    p.add_argument('--draft-min-p', type=float)
+    p.add_argument('--ubatch', type=int)
+    p.add_argument('--lookup-ngram', type=int, help='0 disables context lookup; e.g. 8 for copy/edit tasks')
+    p.add_argument('--lookup-draft-tokens', type=int, help='Draft length for context lookup (default 7)')
+    p.add_argument('--tp-prompt-partials', choices=['bf16', 'fp32'], help='TP prompt partial dtype (default bf16)')
+    p.add_argument('--qsa-top-blocks', type=int, help='SM75 fork QSA top blocks (64..512, default 512; 256 boosts 64K-256K speed)')
+    p.add_argument('--no-prefix-reuse', action='store_true', help='Disable KV prefix reuse across turns')
+    p.add_argument('--vision-residency', choices=['overlay', 'resident', 'cpu'], default='overlay')
+    p.add_argument('--no-vision', action='store_true')
+    p.add_argument('--host', default='127.0.0.1', help='Bind host (default 127.0.0.1)')
+    p.add_argument('--port', type=int, default=8080, help='Bind port (default 8080; 0 picks a free port)')
+    p.add_argument('--served-model-name', default='kinfer', help='OpenAI API model name (default kinfer)')
+    p.add_argument('--api-key', default=None, help='Bearer/x-api-key required for /v1/* requests (or KINFER_API_KEY env)')
+    p.add_argument('--cors', action='store_true', help='Send permissive CORS headers')
+    p.add_argument('--tunnel', action='store_true', help='Expose the server over HTTPS via a Cloudflare Quick Tunnel')
+    p.add_argument('--max-hours', type=float, default=0.0, help='Optional graceful shutdown timer in hours (e.g. 8.5 on Kaggle)')
+    p.add_argument('--build-sm75-fork', action='store_true', help='Build our patched SM75 NInfer v3 fork from source if not prebuilt')
+    p.add_argument('--scratch', type=Path, default=Path('/tmp/kinfer-serve'))
+    p.add_argument('--output', type=Path, default=Path('/tmp/kinfer-serve-out'))
+    p.add_argument('--binary', type=Path)
+    p.add_argument('--dry-run', action='store_true')
+    args = p.parse_args()
+
+    api_key = args.api_key or os.environ.get('KINFER_API_KEY')
+    generated_key = False
+    if args.tunnel and not api_key and not args.dry_run:
+        api_key = f'sk-kinfer-{secrets.token_urlsafe(24)}'
+        generated_key = True
+    cors = bool(args.cors or args.tunnel)
+
+    engine, spec, profile, protocol = resolve(
+        args.root, preset=args.preset, model_id=args.model, context=args.context,
+        split=args.split, kv=args.kv, spec_type=args.spec, draft=args.draft,
+        draft_min_p=args.draft_min_p, tensor_split=args.tensor_split, ubatch=args.ubatch,
+        lookup_ngram=args.lookup_ngram, lookup_draft_tokens=args.lookup_draft_tokens,
+        tp_prompt_partials=args.tp_prompt_partials, qsa_top_blocks=args.qsa_top_blocks,
+        prefix_reuse=not args.no_prefix_reuse,
+        vision=not args.no_vision, vision_residency=args.vision_residency,
+        host=args.host, port=args.port, served_model_name=args.served_model_name,
+        api_key=api_key, cors=cors,
+    )
+    binary = args.binary.resolve() if args.binary else (
+        args.scratch.resolve() / 'runtime-ninfer-prebuilt/extracted/ninfer-serve'
+    )
+    needs_dflash2_attach = bool(
+        profile.get('spec_type') == 'dflash2' and not spec.get('dflash2_bundled') and spec.get('dflash2_source')
+    )
+    if args.dry_run:
+        base_model = args.scratch / 'models' / spec['model']['file']
+        model_path = (
+            args.scratch / 'models-dflash2' / f'{base_model.stem}-dflash2-q8_0.ninfer'
+            if needs_dflash2_attach else base_model
+        )
+        dummy_bundle = {
+            'model': model_path,
+            'engram': args.scratch / 'models' / spec['engram']['file'],
+            'mmproj': None,
+        }
+        server = create_server(engine, binary, dummy_bundle, profile, protocol, args.output)
+        safe_profile = {k: ('***' if k == 'api_key' and v else v) for k, v in profile.items()}
+        print(json.dumps({
+            'engine': engine, 'preset': args.preset, 'model': args.model or PRESETS[args.preset]['model'],
+            'attach_dflash2_q8_0': needs_dflash2_attach, 'tunnel': bool(args.tunnel),
+            'build_sm75_fork': bool(args.build_sm75_fork),
+            'profile': safe_profile, 'command': redact_args(server.args),
+            'endpoint': server.base + '/v1/chat/completions',
+        }, indent=2))
+        return
+
+    environment(args.output, require_dual_t4=True)
+    if not args.binary:
+        binary = build_engine(
+            engine, protocol, args.scratch, args.output,
+            build_sm75_fork=bool(args.build_sm75_fork), root=args.root,
+        )
+    bundle = download_model_bundle(spec, args.scratch, args.output)
+    if needs_dflash2_attach:
+        attached = attach_dflash2_q8_0(
+            bundle['model'], spec['dflash2_source'],
+            protocol['runtime_pins']['ninfer'], args.scratch, args.output,
+        )
+        bundle = {**bundle, 'model': attached}
+
+    safe_profile = {k: ('***' if k == 'api_key' and v else v) for k, v in profile.items()}
+    write_json(args.output / 'serving-manifest.json', {
+        'engine': engine, 'preset': args.preset, 'profile': safe_profile,
+        'tunnel': bool(args.tunnel), 'auth_required': bool(api_key),
+    })
+    stopped = threading.Event()
+    prev = {s: signal.signal(s, lambda *_: stopped.set()) for s in (signal.SIGINT, signal.SIGTERM)}
+    deadline = (time.monotonic() + args.max_hours * 3600.0) if args.max_hours > 0 else None
+    try:
+        with create_server(engine, binary, bundle, profile, protocol, args.output) as server:
+            event('serving_ready', engine=engine, preset=args.preset,
+                  model=profile['served_model_name'], context=args.context,
+                  vision=not args.no_vision, auth_required=bool(api_key),
+                  endpoint=server.base + '/v1/chat/completions')
+            if generated_key:
+                event('generated_api_key_notice', note='Session API key generated; pass --api-key or KINFER_API_KEY to supply your own.')
+            tunnel = CloudflareTunnel(server.base, args.scratch, args.output) if args.tunnel else None
+            if tunnel is not None:
+                tunnel.__enter__()
+            try:
+                while not stopped.wait(2):
+                    if server.process.poll() is not None:
+                        raise RuntimeError('Inference server exited; inspect server log')
+                    if tunnel is not None:
+                        tunnel.ensure_alive()
+                    if deadline is not None and time.monotonic() >= deadline:
+                        event('max_hours_reached', max_hours=args.max_hours)
+                        break
+            finally:
+                if tunnel is not None:
+                    tunnel.__exit__(None, None, None)
+    finally:
+        for s, handler in prev.items():
+            signal.signal(s, handler)
+
+
+if __name__ == '__main__':
+    main()
