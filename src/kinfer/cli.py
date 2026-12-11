@@ -200,12 +200,12 @@ def _start_server_flow():
     names = list(PRESETS)
     p_idx = ui.select('Preset', [(n, PRESETS[n]['summary']) for n in names])
     if p_idx is None:
-        return
+        return False
     preset = names[p_idx]
     ctx_opts = list(PRESETS[preset]['context'])
     c_idx = ui.select('Context', [(f'{c // 1024}K', PRESETS[preset]['context'][c]) for c in ctx_opts])
     if c_idx is None:
-        return
+        return False
 
     ui.step('Checking Kaggle GPU quotas...')
     infos = inspect_all_accounts()
@@ -221,7 +221,7 @@ def _start_server_flow():
     ]
     a_idx = ui.select('Kaggle account', acc_items)
     if a_idx is None:
-        return
+        return False
     account = 'auto' if a_idx == 0 else infos[a_idx - 1]['account']
 
     session = launch_kaggle_serve(
@@ -230,23 +230,20 @@ def _start_server_flow():
         run_smoke=True, run_vision_smoke=False, progress_cb=ui.step,
     )
     _print_serve_summary(session)
+    return True
 
 
 def _bench_flow():
     session = load_session()
-    if session and session.get('url'):
-        url, key, model = session['url'], session.get('api_key'), session.get('model', 'kinfer')
-    else:
-        ui.warn('No active server found.')
-        url = ui.prompt('Server URL')
-        if not url:
-            return
-        key = ui.prompt('API key (blank if none)', secret=True) or None
-        model = ui.prompt('Model ID', 'kinfer')
+    if not session or not session.get('url'):
+        ui.warn('No active server. Start one first, or run `kinfer bench --url <url>`.')
+        return True
+    url, key, model = session['url'], session.get('api_key'), session.get('model', 'kinfer')
     ui.step(f'Running Code + Prose benchmark against {url}...')
     report = quick_benchmark(url, api_key=key, model=model, max_tokens=256)
     print()
     print(format_benchmark_table(report))
+    return True
 
 
 def _accounts_flow():
@@ -255,6 +252,8 @@ def _accounts_flow():
         ('Add account', 'Paste a new Kaggle API token'),
         ('Remove account', 'Delete a saved token'),
     ])
+    if idx is None:
+        return False
     if idx == 0:
         _print_quotas()
     elif idx == 1:
@@ -264,21 +263,25 @@ def _accounts_flow():
         slots = sorted(accounts, key=int)
         if not slots:
             ui.warn('No accounts configured.')
-            return
+            return True
         s_idx = ui.select('Remove which account?', [(f'account {s}', accounts[s].get('source') or '') for s in slots])
-        if s_idx is not None and ui.confirm(f'Remove account {slots[s_idx]}?', default_yes=False):
-            remove_account(slots[s_idx])
-            ui.success(f'Removed account {slots[s_idx]}')
+        if s_idx is None or not ui.confirm(f'Remove account {slots[s_idx]}?', default_yes=False):
+            return False
+        remove_account(slots[s_idx])
+        ui.success(f'Removed account {slots[s_idx]}')
+    return True
 
 
 def _stop_flow():
     session = load_session()
     if not session:
         ui.warn('No active server to stop.')
-        return
-    if ui.confirm(f"Stop and delete {session['handle']}?"):
-        ui.step('Deleting Kaggle kernel...')
-        _print_stop(stop_kaggle_serve())
+        return True
+    if not ui.confirm(f"Stop and delete {session['handle']}?"):
+        return False
+    ui.step('Deleting Kaggle kernel...')
+    _print_stop(stop_kaggle_serve())
+    return True
 
 
 MENU = [
@@ -292,30 +295,44 @@ MENU = [
 
 
 def _interactive_menu():
-    render_intro_banner()
     ensure_cli_guided()
     if not load_accounts():
+        render_intro_banner()
         ui.warn('First-time setup: add at least one Kaggle API token to launch dual-T4 servers.')
         run_setup(show_banner=False)
         if not load_accounts():
             return
 
-    while True:
-        _home_panel()
-        try:
-            idx = ui.select('What do you want to do?', [(label, desc) for label, desc, _ in MENU],
-                            hint='↑/↓ move · enter select · esc quit')
-        except KeyboardInterrupt:
-            idx = None
-        if idx is None or MENU[idx][2] is None:
-            return
-        try:
-            MENU[idx][2]()
-        except KeyboardInterrupt:
-            print()
-            ui.warn('Cancelled.')
-        except Exception as exc:
-            ui.error(str(exc))
+    # Redraw one screen per step on the alternate buffer so cancelled steps never stack up.
+    ui.alt_screen(True)
+    first = True
+    try:
+        while True:
+            ui.clear()
+            render_intro_banner(animate=first)
+            first = False
+            _home_panel()
+            try:
+                idx = ui.select('What do you want to do?', [(label, desc) for label, desc, _ in MENU],
+                                hint='↑/↓ move · enter select · esc quit')
+            except KeyboardInterrupt:
+                idx = None
+            if idx is None or MENU[idx][2] is None:
+                break
+            try:
+                keep = MENU[idx][2]()
+            except (KeyboardInterrupt, ui.Cancelled):
+                keep = False
+            except Exception as exc:
+                ui.error(str(exc))
+                keep = True
+            if keep:
+                ui.pause()
+    finally:
+        ui.alt_screen(False)
+    session = load_session()
+    if session and session.get('base_url'):
+        _print_serve_summary(session)
 
 
 def main(argv=None):

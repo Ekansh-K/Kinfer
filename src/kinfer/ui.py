@@ -62,11 +62,57 @@ def _question(text):
     return f"{paint('?', ACCENT, True)} {paint(text, ICE, True)}"
 
 
+class Cancelled(Exception):
+    """Raised when the user presses esc in a prompt."""
+
+
 def prompt(text, default=None, secret=False):
+    """Line input; esc raises Cancelled in interactive terminals."""
     hint = paint(f' ({default})', DIM) if default not in (None, '') else ''
     q = f"{_question(text)}{hint}{paint(' › ', STEEL)}"
-    raw = (getpass.getpass(q) if secret else input(q)).strip()
+    if not interactive():
+        raw = (getpass.getpass(q) if secret else input(q)).strip()
+        return raw or ('' if default is None else str(default))
+    sys.stdout.write(q)
+    sys.stdout.flush()
+    buf = []
+    while True:
+        key = _read_key(raw=True)
+        if key == 'enter':
+            break
+        if key == 'esc':
+            sys.stdout.write('\n')
+            raise Cancelled
+        if key == 'backspace':
+            if buf:
+                buf.pop()
+                sys.stdout.write('\b \b')
+        elif len(key) == 1 and key.isprintable():
+            buf.append(key)
+            sys.stdout.write('•' if secret else key)
+        sys.stdout.flush()
+    sys.stdout.write('\n')
+    raw = ''.join(buf).strip()
     return raw or ('' if default is None else str(default))
+
+
+def pause():
+    if interactive():
+        sys.stdout.write(paint('\npress any key to return', DIM))
+        sys.stdout.flush()
+        _read_key(raw=True)
+
+
+def clear():
+    if interactive():
+        sys.stdout.write('\x1b[H\x1b[2J')
+        sys.stdout.flush()
+
+
+def alt_screen(on):
+    if interactive():
+        sys.stdout.write('\x1b[?1049h' if on else '\x1b[?1049l')
+        sys.stdout.flush()
 
 
 def confirm(text, default_yes=True):
@@ -76,7 +122,9 @@ def confirm(text, default_yes=True):
     return idx == 0
 
 
-def _read_key():
+def _read_key(raw=False):
+    """Read one key. raw=True keeps j/k/q as plain characters (for text input)."""
+    nav = {} if raw else {'k': 'up', 'j': 'down', 'q': 'esc'}
     if os.name == 'nt':
         import msvcrt
         ch = msvcrt.getwch()
@@ -84,7 +132,7 @@ def _read_key():
             return {'H': 'up', 'P': 'down'}.get(msvcrt.getwch(), '')
         if ch == '\x03':
             raise KeyboardInterrupt
-        return {'\r': 'enter', '\x1b': 'esc', 'k': 'up', 'j': 'down', 'q': 'esc'}.get(ch, ch)
+        return {'\r': 'enter', '\x1b': 'esc', '\x08': 'backspace', **nav}.get(ch, ch)
 
     import select as _select
     import termios
@@ -103,8 +151,11 @@ def _read_key():
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
     if ch == b'\x03':
         raise KeyboardInterrupt
-    return {b'\r': 'enter', b'\n': 'enter', b'k': 'up', b'j': 'down', b'q': 'esc'}.get(
-        ch, ch.decode('utf-8', errors='ignore'))
+    name = {b'\r': 'enter', b'\n': 'enter', b'\x7f': 'backspace', b'\x08': 'backspace'}.get(ch)
+    if name:
+        return name
+    text = ch.decode('utf-8', errors='ignore')
+    return nav.get(text, text)
 
 
 def _menu_lines(title, labels, descs, idx, hint):
