@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 from . import __version__
+from .banner import render_intro_banner
 from .bench import format_benchmark_table, quick_benchmark
 from .control import (
     launch_kaggle_serve,
@@ -67,8 +68,9 @@ def _guided_add_account(slot=None):
     return info
 
 
-def run_setup(auto_yes=False):
-    print(f'Kinfer v{__version__} setup')
+def run_setup(auto_yes=False, show_banner=True):
+    if show_banner:
+        render_intro_banner()
     ensure_cli_guided(auto_yes=auto_yes)
     accounts = load_accounts()
     if accounts:
@@ -134,11 +136,11 @@ def _resolve_target(args):
 
 
 def _interactive_menu():
-    print(f'Kinfer v{__version__} - Qwen4-35B-A3B Dual-T4 Server CLI')
+    render_intro_banner()
     ensure_cli_guided()
     if not load_accounts():
         print('\nFirst-time setup: add at least one Kaggle API token to launch dual-T4 servers.')
-        run_setup()
+        run_setup(show_banner=False)
         if not load_accounts():
             return
 
@@ -290,6 +292,10 @@ def main(argv=None):
 
     sub.add_parser('stop', help='Stop and delete the active Kaggle serving kernel')
 
+    p_banner = sub.add_parser('banner', help='Show the Kinfer metallic shine CLI logo intro')
+    p_banner.add_argument('--no-anim', action='store_true', help='Render static logo without shine sweep')
+    p_banner.add_argument('--compact', action='store_true', help='Use compact emblem height')
+
     args = p.parse_args(argv)
     if args.cmd == 'setup':
         run_setup(auto_yes=args.yes)
@@ -347,6 +353,8 @@ def main(argv=None):
         print(json.dumps(smoke_endpoint(url, api_key=api_key, model=model, run_vision=args.vision), indent=2))
     elif args.cmd == 'stop':
         print(json.dumps(stop_kaggle_serve(), indent=2))
+    elif args.cmd == 'banner':
+        render_intro_banner(animate=not args.no_anim, compact=(True if args.compact else None))
     else:
         p.print_help()
 

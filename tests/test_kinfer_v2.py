@@ -272,3 +272,19 @@ def test_kaggle_multi_account_store_and_bench_formatter(tmp_path, monkeypatch):
         'median_tps': 183.9,
     })
     assert '168.2 t/s' in table and '199.6 t/s' in table and '183.9 t/s' in table
+
+
+def test_intro_banner_emblem_and_shine():
+    import io
+    from kinfer.banner import EMBLEM_LINES, WORDMARK_LINES, _render_frame, render_intro_banner
+
+    assert len(EMBLEM_LINES) == 15
+    assert len(WORDMARK_LINES) == 5
+    buf = io.StringIO()
+    render_intro_banner(stream=buf, animate=False, compact=False)
+    out = buf.getvalue()
+    assert '██  ██  ██  ██  ██  ██████  ██████  █████' in out
+    assert 'Qwen4-35B-A3B Dual-T4 on Kaggle' in out
+
+    lit = _render_frame(WORDMARK_LINES, ray_pos=4.0, use_color=True)
+    assert any('\x1b[1m' in line and '\x1b[38;2;' in line for line in lit)
