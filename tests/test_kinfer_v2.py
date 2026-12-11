@@ -325,7 +325,7 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     from kinfer.clients import CLIENTS, attach_client, client_config_path, detach_client, sync_connected_clients
     from kinfer.package import _zip_kinfer_source
 
-    assert set(CLIENTS) == {'opencode', 'codex', 'pi'}
+    assert set(CLIENTS) == {'opencode', 'codex', 'pi', 'claude'}
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setenv('USERPROFILE', str(tmp_path))
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / '.config'))
@@ -340,6 +340,10 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     cx.parent.mkdir(parents=True, exist_ok=True)
     cx.write_text('model = "gpt-5"\nmodel_provider = "openai"\n', encoding='utf-8')
 
+    cl = client_config_path('claude')
+    cl.parent.mkdir(parents=True, exist_ok=True)
+    cl.write_text(json.dumps({'env': {'ANTHROPIC_MODEL': 'claude-orig', 'OTHER': '1'}}) + '\n', encoding='utf-8')
+
     session1 = {
         'url': 'https://one.trycloudflare.com',
         'base_url': 'https://one.trycloudflare.com/v1',
@@ -348,7 +352,7 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
         'context': 131072,
         'preset': 'fast',
     }
-    for cid in ('opencode', 'codex', 'pi'):
+    for cid in ('opencode', 'codex', 'pi', 'claude'):
         attach_client(cid, session1)
 
     oc_data = json.loads(oc.read_text(encoding='utf-8'))
@@ -363,19 +367,26 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     assert pi_data['providers']['kinfer']['baseUrl'] == 'https://one.trycloudflare.com/v1'
     assert pi_data['providers']['kinfer']['models'][0]['contextWindow'] == 131072
 
-    # Auto-sync updates all 3 to a fresh tunnel URL.
+    cl_data = json.loads(cl.read_text(encoding='utf-8'))
+    assert cl_data['env']['ANTHROPIC_BASE_URL'] == 'https://one.trycloudflare.com'
+    assert cl_data['env']['ANTHROPIC_MODEL'] == 'kinfer-Qwen4-35B'
+    assert cl_data['env']['OTHER'] == '1'
+
+    # Auto-sync updates all 4 to a fresh tunnel URL.
     session2 = {**session1, 'url': 'https://two.trycloudflare.com', 'base_url': 'https://two.trycloudflare.com/v1', 'api_key': 'sk-kinfer-key2'}
     synced = sync_connected_clients(session2)
-    assert len(synced) == 3
+    assert len(synced) == 4
     assert json.loads(oc.read_text(encoding='utf-8'))['provider']['kinfer']['options']['baseURL'] == 'https://two.trycloudflare.com/v1'
     assert 'https://two.trycloudflare.com/v1' in cx.read_text(encoding='utf-8')
+    assert json.loads(cl.read_text(encoding='utf-8'))['env']['ANTHROPIC_BASE_URL'] == 'https://two.trycloudflare.com'
 
-    # Detach removes only Kinfer entries.
-    for cid in ('opencode', 'codex', 'pi'):
+    # Detach removes only Kinfer entries and restores pre-existing Claude env.
+    for cid in ('opencode', 'codex', 'pi', 'claude'):
         detach_client(cid)
     assert 'kinfer' not in json.loads(oc.read_text(encoding='utf-8'))['provider']
     assert 'existing' in json.loads(oc.read_text(encoding='utf-8'))['provider']
     assert '[profiles.kinfer]' not in cx.read_text(encoding='utf-8') and 'model = "gpt-5"' in cx.read_text(encoding='utf-8')
+    assert json.loads(cl.read_text(encoding='utf-8'))['env'] == {'ANTHROPIC_MODEL': 'claude-orig', 'OTHER': '1'}
 
     # Zip source bundle must always use POSIX forward slashes (even when packaged on Windows).
     payload, _, _ = _zip_kinfer_source(ROOT)

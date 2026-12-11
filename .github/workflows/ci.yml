@@ -70,7 +70,7 @@ jobs:
           from kinfer.clients import attach_client, detach_client, CLIENTS
 
           assert DEFAULT_SERVED_MODEL_NAME == 'kinfer-Qwen4-35B'
-          assert set(CLIENTS) == {'opencode', 'codex', 'pi'}
+          assert set(CLIENTS) == {'opencode', 'codex', 'pi', 'claude'}
           cli = find_kaggle_cli()
           print('Resolved kaggle CLI:', cli)
           assert cli is not None, 'kaggle CLI not found'
@@ -96,10 +96,10 @@ jobs:
                   'api_key': 'sk-kinfer-ci', 'model': DEFAULT_SERVED_MODEL_NAME, 'context': 65536, 'preset': 'fast'}
           det = custom_client_details(sess)
           assert det['model'] == 'kinfer-Qwen4-35B'
-          for c in ('opencode', 'codex', 'pi'):
+          for c in ('opencode', 'codex', 'pi', 'claude'):
               info = attach_client(c, sess)
               assert Path(info['config']).is_file()
-          for c in ('opencode', 'codex', 'pi'):
+          for c in ('opencode', 'codex', 'pi', 'claude'):
               detach_client(c)
           print('Client attach/detach OK on', os.name)
           EOF

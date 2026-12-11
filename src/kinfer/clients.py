@@ -1,4 +1,4 @@
-"""Auto-attach and detach Kinfer's active server in popular coding CLIs (OpenCode, Codex CLI, Pi)."""
+"""Auto-attach and detach Kinfer's active server in popular coding CLIs (OpenCode, Codex CLI, Pi, Claude Code)."""
 import json
 import os
 from pathlib import Path
@@ -27,6 +27,11 @@ CLIENTS = {
         'desc': 'Adds kinfer to ~/.pi/agent/models.json (/model)',
         'bin': 'pi',
     },
+    'claude': {
+        'label': 'Claude Code',
+        'desc': 'Points ~/.claude/settings.json ANTHROPIC_BASE_URL at Kinfer (/v1/messages)',
+        'bin': 'claude',
+    },
 }
 
 
@@ -37,20 +42,24 @@ def _connected_state_path():
 def load_connected():
     path = _connected_state_path()
     if not path.is_file():
-        return {'clients': []}
+        return {'clients': [], 'claude_backup': None}
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
         clients = [c for c in (data.get('clients') or []) if c in CLIENTS]
-        return {'clients': clients}
+        return {'clients': clients, 'claude_backup': data.get('claude_backup')}
     except Exception:
-        return {'clients': []}
+        return {'clients': [], 'claude_backup': None}
 
 
 def _save_connected(state):
     path = _connected_state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix('.tmp')
-    tmp.write_text(json.dumps({'clients': list(state.get('clients') or [])}, indent=2) + '\n', encoding='utf-8')
+    payload = {
+        'clients': list(state.get('clients') or []),
+        'claude_backup': state.get('claude_backup'),
+    }
+    tmp.write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
     try:
         os.chmod(tmp, 0o600)
     except OSError:
@@ -76,11 +85,16 @@ def _pi_path():
     return Path.home() / '.pi' / 'agent' / 'models.json'
 
 
+def _claude_path():
+    return Path.home() / '.claude' / 'settings.json'
+
+
 def client_config_path(name):
     return {
         'opencode': _opencode_path,
         'codex': _codex_path,
         'pi': _pi_path,
+        'claude': _claude_path,
     }[name]()
 
 
@@ -265,6 +279,52 @@ def _detach_pi():
     return {'client': 'pi', 'detached': True, 'config': str(path)}
 
 
+_CLAUDE_ENV_KEYS = (
+    'ANTHROPIC_BASE_URL',
+    'ANTHROPIC_AUTH_TOKEN',
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_MODEL',
+    'ANTHROPIC_DEFAULT_OPUS_MODEL',
+    'ANTHROPIC_DEFAULT_SONNET_MODEL',
+    'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+)
+
+
+def _attach_claude(session, state):
+    root_url, _, api_key, model, _, _ = _session_fields(session)
+    path = _claude_path()
+    data = _read_json_obj(path)
+    env = data.setdefault('env', {})
+    if state.get('claude_backup') is None:
+        state['claude_backup'] = {k: env[k] for k in _CLAUDE_ENV_KEYS if k in env}
+    env.update({
+        'ANTHROPIC_BASE_URL': root_url,
+        'ANTHROPIC_AUTH_TOKEN': api_key,
+        'ANTHROPIC_API_KEY': '',
+        'ANTHROPIC_MODEL': model,
+        'ANTHROPIC_DEFAULT_OPUS_MODEL': model,
+        'ANTHROPIC_DEFAULT_SONNET_MODEL': model,
+        'ANTHROPIC_DEFAULT_HAIKU_MODEL': model,
+    })
+    _write_json_obj(path, data)
+    return {'client': 'claude', 'config': str(path), 'usage': f'claude (uses {model} via /v1/messages)'}
+
+
+def _detach_claude(state):
+    path = _claude_path()
+    if path.is_file():
+        data = _read_json_obj(path)
+        env = data.get('env')
+        if isinstance(env, dict):
+            for k in _CLAUDE_ENV_KEYS:
+                env.pop(k, None)
+            backup = state.get('claude_backup') or {}
+            env.update(backup)
+        _write_json_obj(path, data)
+    state['claude_backup'] = None
+    return {'client': 'claude', 'detached': True, 'config': str(path)}
+
+
 def attach_client(name, session):
     """Attach a supported coding CLI to the active Kinfer session and remember it for auto-sync."""
     if name not in CLIENTS:
@@ -274,8 +334,10 @@ def attach_client(name, session):
         res = _attach_opencode(session)
     elif name == 'codex':
         res = _attach_codex(session)
-    else:
+    elif name == 'pi':
         res = _attach_pi(session)
+    else:
+        res = _attach_claude(session, state)
     if name not in state['clients']:
         state['clients'].append(name)
     _save_connected(state)
@@ -283,7 +345,7 @@ def attach_client(name, session):
 
 
 def detach_client(name):
-    """Remove Kinfer's config entry from a client."""
+    """Remove Kinfer's config entry from a client (restoring any backed-up Claude env)."""
     if name not in CLIENTS:
         raise ValueError(f'Unknown client {name!r}. Choose from: {", ".join(CLIENTS)}')
     state = load_connected()
@@ -291,8 +353,10 @@ def detach_client(name):
         res = _detach_opencode()
     elif name == 'codex':
         res = _detach_codex()
-    else:
+    elif name == 'pi':
         res = _detach_pi()
+    else:
+        res = _detach_claude(state)
     state['clients'] = [c for c in state['clients'] if c != name]
     _save_connected(state)
     return res

@@ -44,8 +44,8 @@ kinfer accounts add
 kinfer serve --preset fast --qsa-top-blocks 256
 kinfer serve --preset quality
 
-# Auto-attach active server to OpenCode, Codex CLI, Pi, or copy creds for any custom client
-kinfer connect opencode      # or: codex | pi | custom
+# Auto-attach active server to OpenCode, Codex CLI, Pi, Claude Code, or copy creds for any custom client
+kinfer connect opencode      # or: codex | pi | claude | custom
 
 # Quick live Code + Prose TPS benchmark
 kinfer bench
