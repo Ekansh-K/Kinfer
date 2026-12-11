@@ -88,6 +88,7 @@ def _guided_add_account(slot=None):
 
 def run_setup(auto_yes=False, show_banner=True):
     if show_banner:
+        ui.clear()
         render_intro_banner()
     ensure_cli_guided(auto_yes=auto_yes)
     accounts = load_accounts()
@@ -436,18 +437,24 @@ MENU = [
 
 
 def _interactive_menu():
-    ensure_cli_guided()
-    if not load_accounts():
-        render_intro_banner()
-        ui.warn('First-time setup: add at least one Kaggle API token to launch dual-T4 servers.')
-        run_setup(show_banner=False)
-        if not load_accounts():
-            return
-
-    # Redraw one screen per step on the alternate buffer so cancelled steps never stack up.
+    # Use the alternate screen buffer from the very start (including first-time setup)
+    # so prior uv/pip install output is cleared and never clips the logo.
     ui.alt_screen(True)
     first = True
     try:
+        ensure_cli_guided()
+        if not load_accounts():
+            ui.clear()
+            render_intro_banner(animate=True)
+            first = False
+            ui.warn('First-time setup: add at least one Kaggle API token to launch dual-T4 servers.')
+            try:
+                run_setup(show_banner=False)
+            except (KeyboardInterrupt, ui.Cancelled):
+                return
+            if not load_accounts():
+                return
+
         while True:
             ui.clear()
             render_intro_banner(animate=first)
