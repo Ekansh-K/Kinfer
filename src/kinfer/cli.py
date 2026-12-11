@@ -325,59 +325,28 @@ def custom_client_details(session):
     }
 
 
-def _print_custom_client_view(details, copied_msg=None):
+def _print_custom_client_view(details):
     rows = [
         ('Base URL', details['base_url'], ui.ACCENT),
         ('API key', details['api_key'] or '(none)', ui.ICE),
         ('Model', details['model'], ui.OK),
     ]
     print()
-    print(ui.panel('Custom client (OpenAI-compatible)', rows))
+    print(ui.panel('Custom client (OpenAI / Anthropic API)', rows))
     print(f"\n  {ui.paint('Bash / zsh:', ui.STEEL, True)}")
     for line in details['bash'].splitlines():
         print(f"    {ui.paint(line, ui.ICE)}")
     print(f"\n  {ui.paint('PowerShell:', ui.STEEL, True)}")
     for line in details['powershell'].splitlines():
         print(f"    {ui.paint(line, ui.ICE)}")
-    print()
-    if copied_msg:
-        ui.success(copied_msg)
 
 
 def _custom_client_flow(session, inside_alt=False):
-    details = custom_client_details(session)
-    if not ui.interactive():
-        _print_custom_client_view(details)
-        return True
-
-    copy_items = [
-        ('Copy Base URL', details['base_url'], 'Base URL'),
-        ('Copy API key', details['api_key'], 'API key'),
-        ('Copy Model name', details['model'], 'Model name'),
-        ('Copy Bash export snippet', details['bash'], 'Bash export snippet'),
-        ('Copy PowerShell $env: snippet', details['powershell'], 'PowerShell $env: snippet'),
-        ('Back', None, None),
-    ]
-    copied_msg = None
-    while True:
-        if inside_alt:
-            ui.clear()
-            render_intro_banner(animate=False)
-        _print_custom_client_view(details, copied_msg=copied_msg)
-        idx = ui.select(
-            'Copy to clipboard (one by one)',
-            [(label, (val.splitlines()[0][:52] if val else '')) for label, val, _ in copy_items],
-            hint='↑/↓ move · enter copy · esc back',
-        )
-        if idx is None or copy_items[idx][1] is None:
-            return False
-        _, payload, name = copy_items[idx]
-        ok, method = ui.copy_clipboard(payload)
-        if ok:
-            copied_msg = f'Copied {name} to clipboard ({method})'
-        else:
-            copied_msg = None
-            ui.warn(f'Clipboard unavailable ({method}); copy {name} from the panel above.')
+    if inside_alt:
+        ui.clear()
+        render_intro_banner(animate=False)
+    _print_custom_client_view(custom_client_details(session))
+    return True
 
 
 def _connect_flow(inside_alt=False):
@@ -392,7 +361,7 @@ def _connect_flow(inside_alt=False):
             tags.append('detected')
         tag_str = f"[{' · '.join(tags)}] " if tags else ''
         items.append((c['label'], f"{tag_str}{c['desc']}"))
-    items.append(('Custom client', 'Show Base URL, API key, model name, env snippets & copy to clipboard'))
+    items.append(('Custom client', 'Show Base URL, API key, model name, and env snippets'))
     items.append(('Disconnect a client', 'Remove Kinfer config from a connected CLI'))
 
     idx = ui.select('Connect coding client', items)
