@@ -93,7 +93,7 @@ def test_packager_builds_valid_private_phase3_bundles(tmp_path):
         assert meta['is_private'] is True
         assert meta['machine_shape'] == 'NvidiaTeslaT4'
         assert (tmp_path / job_id / 'experiment.py').is_file()
-        manifest = json.loads((tmp_path / job_id / 'bundle-manifest.json').read_text())
+        manifest = json.loads((tmp_path / job_id / 'bundle-manifest.json').read_text(encoding='utf-8'))
         assert len(manifest['sha256']) == 64
 
 
@@ -222,7 +222,7 @@ def test_import_runtime_archive_prefers_sm75_fork(tmp_path):
         'source': {'repo': spec['repo'], 'revision': fork_rev},
         'binary_sha256': bin_sha,
         'archive_sha256': archive_sha,
-    }))
+    }), encoding='utf-8')
 
     imported = import_runtime_archive(
         'ninfer', 'ninfer-runtime-artifact.json', 'ninfer-runtime.tar.gz',
@@ -317,7 +317,7 @@ def test_normalize_token_and_no_bare_killpg():
     for py in (ROOT / 'src/kinfer').rglob('*.py'):
         if py.name == 'common.py':
             continue
-        assert 'os.killpg' not in py.read_text(), f'unguarded os.killpg in {py}'
+        assert 'os.killpg' not in py.read_text(encoding='utf-8'), f'unguarded os.killpg in {py}'
 
 
 def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
