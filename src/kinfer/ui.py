@@ -66,31 +66,156 @@ class Cancelled(Exception):
     """Raised when the user presses esc in a prompt."""
 
 
+def _read_clipboard():
+    """Best-effort clipboard read for Ctrl+V inside terminal prompts."""
+    import subprocess
+    if os.name == 'nt':
+        cmds = [['powershell', '-NoProfile', '-Command', 'Get-Clipboard']]
+    elif sys.platform == 'darwin':
+        cmds = [['pbpaste']]
+    else:
+        cmds = [
+            ['wl-paste', '-n'],
+            ['xclip', '-o', '-selection', 'clipboard'],
+            ['xsel', '-ob'],
+        ]
+    for cmd in cmds:
+        if shutil.which(cmd[0]):
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=2)
+                if res.returncode == 0 and res.stdout:
+                    return res.stdout
+            except Exception:
+                pass
+    return ''
+
+
+def _append_chars(buf, text, secret):
+    added = [ch for ch in text if ch.isprintable() and ch not in ('\r', '\n')]
+    if added:
+        buf.extend(added)
+        sys.stdout.write(('•' * len(added)) if secret else ''.join(added))
+
+
 def prompt(text, default=None, secret=False):
-    """Line input; esc raises Cancelled in interactive terminals."""
+    """Line input supporting Ctrl+Shift+V (bracketed paste), Ctrl+V, Backspace, and Esc."""
     hint = paint(f' ({default})', DIM) if default not in (None, '') else ''
     q = f"{_question(text)}{hint}{paint(' › ', STEEL)}"
     if not interactive():
         raw = (getpass.getpass(q) if secret else input(q)).strip()
         return raw or ('' if default is None else str(default))
+
     sys.stdout.write(q)
     sys.stdout.flush()
     buf = []
-    while True:
-        key = _read_key(raw=True)
-        if key == 'enter':
-            break
-        if key == 'esc':
-            sys.stdout.write('\n')
-            raise Cancelled
-        if key == 'backspace':
-            if buf:
-                buf.pop()
-                sys.stdout.write('\b \b')
-        elif len(key) == 1 and key.isprintable():
-            buf.append(key)
-            sys.stdout.write('•' if secret else key)
+
+    if os.name == 'nt':
+        import msvcrt
+        while True:
+            ch = msvcrt.getwch()
+            if ch in ('\x00', '\xe0'):
+                msvcrt.getwch()
+                continue
+            if ch == '\x03':
+                sys.stdout.write('\n')
+                raise KeyboardInterrupt
+            if ch == '\x1b':
+                sys.stdout.write('\n')
+                raise Cancelled
+            if ch in ('\r', '\n'):
+                break
+            if ch == '\x16':  # Ctrl+V
+                _append_chars(buf, _read_clipboard(), secret)
+            elif ch in ('\x08', '\x7f'):
+                if buf:
+                    buf.pop()
+                    sys.stdout.write('\b \b')
+            elif ch == '\x15':  # Ctrl+U
+                sys.stdout.write('\b \b' * len(buf))
+                buf.clear()
+            else:
+                _append_chars(buf, ch, secret)
+            sys.stdout.flush()
+        sys.stdout.write('\n')
+        raw = ''.join(buf).strip()
+        return raw or ('' if default is None else str(default))
+
+    import select as _select
+    import termios
+    import tty
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    in_paste = False
+    try:
+        tty.setraw(fd)
+        sys.stdout.write('\x1b[?2004h')  # enable bracketed paste
         sys.stdout.flush()
+        pending = b''
+        while True:
+            if not pending:
+                pending = os.read(fd, 4096)
+                if not pending:
+                    break
+            if pending.startswith(b'\x1b[200~'):
+                in_paste = True
+                pending = pending[6:]
+                continue
+            if pending.startswith(b'\x1b[201~'):
+                in_paste = False
+                pending = pending[6:]
+                continue
+            b0 = pending[0:1]
+            pending = pending[1:]
+            if b0 == b'\x03':
+                sys.stdout.write('\r\n')
+                raise KeyboardInterrupt
+            if b0 == b'\x1b':
+                # Distinguish standalone Esc from an escape/CSI sequence (arrows, bracketed paste).
+                if not pending and _select.select([fd], [], [], 0.03)[0]:
+                    pending = os.read(fd, 4096)
+                if not pending:
+                    sys.stdout.write('\r\n')
+                    raise Cancelled
+                if pending.startswith(b'[200~'):
+                    in_paste = True
+                    pending = pending[5:]
+                elif pending.startswith(b'[201~'):
+                    in_paste = False
+                    pending = pending[5:]
+                elif pending.startswith(b'['):
+                    # Consume CSI sequence up to final byte (0x40..0x7E).
+                    i = 1
+                    while i < len(pending) and not (0x40 <= pending[i] <= 0x7E):
+                        i += 1
+                    pending = pending[i + 1:]
+                elif pending.startswith(b'O'):
+                    pending = pending[2:]
+                continue
+            if not in_paste and b0 in (b'\r', b'\n'):
+                break
+            if in_paste and b0 in (b'\r', b'\n'):
+                continue
+            if not in_paste and b0 == b'\x16':  # Ctrl+V
+                _append_chars(buf, _read_clipboard(), secret)
+            elif not in_paste and b0 in (b'\x7f', b'\x08'):
+                if buf:
+                    buf.pop()
+                    sys.stdout.write('\b \b')
+            elif not in_paste and b0 == b'\x15':  # Ctrl+U
+                sys.stdout.write('\b \b' * len(buf))
+                buf.clear()
+            else:
+                # Decode printable UTF-8 chunk (fast path for pasted ASCII/UTF-8 text).
+                chunk = b0
+                while pending and pending[0] >= 0x20 and pending[0] != 0x7F:
+                    chunk += pending[0:1]
+                    pending = pending[1:]
+                _append_chars(buf, chunk.decode('utf-8', errors='ignore'), secret)
+            sys.stdout.flush()
+    finally:
+        sys.stdout.write('\x1b[?2004l')
+        sys.stdout.flush()
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
     sys.stdout.write('\n')
     raw = ''.join(buf).strip()
     return raw or ('' if default is None else str(default))
