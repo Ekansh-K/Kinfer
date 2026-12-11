@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 
+from .common import popen_session_kwargs, terminate_process
+
 
 USER_CONFIG_DIR = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'kinfer'
 DEFAULT_ACCOUNTS_FILE = USER_CONFIG_DIR / 'accounts.env'
@@ -89,7 +91,7 @@ def save_accounts(accounts, path=None):
 
 def add_account(token, slot=None):
     """Validate and save a Kaggle API token (KGAT_... or username:key) under a numbered slot."""
-    token = token.strip()
+    token = normalize_token(token)
     if not token:
         raise ValueError('Kaggle API token cannot be empty')
     username = validate_token(token)
@@ -129,14 +131,32 @@ def redact_secrets(text, accounts=None):
     return text
 
 
+def normalize_token(raw):
+    """Clean a pasted Kaggle token (strips quotes and optional KEY= or export prefixes)."""
+    val = (raw or '').strip()
+    if val.startswith('export '):
+        val = val[len('export '):].strip()
+    m = re.match(r'^KAGGLE_API_TOKEN(?:_[0-9]+)?\s*=\s*(.+)$', val)
+    if m:
+        val = m.group(1).strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+        val = val[1:-1].strip()
+    return val
+
+
 def _kaggle_cli_works(cli):
-    """Return True if the candidate kaggle binary imports and runs cleanly."""
+    """Return True if the candidate kaggle binary imports cleanly and is >= 1.8 (supports KGAT_ tokens)."""
     try:
         res = subprocess.run(
             [cli, '--version'], capture_output=True, text=True,
             encoding='utf-8', errors='replace', timeout=15,
         )
-        return res.returncode == 0
+        if res.returncode != 0:
+            return False
+        m = re.search(r'(\d+)\.(\d+)', (res.stdout or '') + ' ' + (res.stderr or ''))
+        if m and (int(m.group(1)), int(m.group(2))) < (1, 8):
+            return False
+        return True
     except Exception:
         return False
 
@@ -218,6 +238,9 @@ def _account_env(token, profile_dir):
 
 def validate_token(token):
     """Verify a Kaggle token in an isolated temp config dir and return its username."""
+    token = normalize_token(token)
+    if not token:
+        raise RuntimeError('Kaggle token is empty.')
     cli = ensure_kaggle_cli(auto_install=False)
     with tempfile.TemporaryDirectory(prefix='kinfer-kaggle-') as profile:
         env = _account_env(token, profile)
@@ -255,16 +278,17 @@ def run_kaggle(account, arguments, timeout=120):
 
         proc = subprocess.Popen(
             [cli, *arguments], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding='utf-8', errors='replace', start_new_session=True,
+            text=True, encoding='utf-8', errors='replace', **popen_session_kwargs(),
         )
         try:
             out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
+            terminate_process(proc, force=False)
             try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            out, err = proc.communicate(timeout=10)
+                out, err = proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                terminate_process(proc, force=True)
+                out, err = proc.communicate(timeout=5)
         out = redact_secrets(out, accounts)
         err = redact_secrets(err, accounts)
         header = f'Kaggle account {slot}: {username}\n'

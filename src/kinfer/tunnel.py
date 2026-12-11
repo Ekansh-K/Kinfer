@@ -8,7 +8,7 @@ import subprocess
 import time
 import urllib.request
 
-from .common import event, request_json
+from .common import event, popen_session_kwargs, request_json, terminate_process
 
 
 CLOUDFLARED_URL = 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64'
@@ -52,18 +52,12 @@ class CloudflareTunnel:
 
     def _stop_process(self):
         if self.process and self.process.poll() is None:
-            try:
-                os.killpg(self.process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            terminate_process(self.process, force=False)
             try:
                 self.process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(self.process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                self.process.wait()
+                terminate_process(self.process, force=True)
+                self.process.wait(timeout=5)
         self.process = None
         if self.handle:
             self.handle.close()
@@ -80,7 +74,7 @@ class CloudflareTunnel:
             '--protocol', 'http2', '--url', self.target_url,
         ]
         self.process = subprocess.Popen(
-            cmd, stdout=self.handle, stderr=subprocess.STDOUT, start_new_session=True,
+            cmd, stdout=self.handle, stderr=subprocess.STDOUT, **popen_session_kwargs(),
         )
         deadline = time.monotonic() + self.startup_timeout
         found_url = None

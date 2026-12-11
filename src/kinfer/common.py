@@ -103,11 +103,38 @@ def absolute_deadline(seconds, label, report=None, on_timeout=None):
                 signal.setitimer(signal.ITIMER_REAL, remaining, old_timer[1])
 
 
+def popen_session_kwargs():
+    """Cross-platform subprocess kwargs for isolating child process groups."""
+    if os.name == 'nt':
+        return {'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)}
+    return {'start_new_session': True}
+
+
+def terminate_process(process, force=False):
+    """Terminate or kill a Popen process (and its process group on POSIX) without Unix-only crashes on Windows."""
+    if process is None or process.poll() is not None:
+        return
+    if hasattr(os, 'killpg'):
+        sig = getattr(signal, 'SIGKILL', signal.SIGTERM) if force else signal.SIGTERM
+        try:
+            os.killpg(process.pid, sig)
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    try:
+        if force:
+            process.kill()
+        else:
+            process.terminate()
+    except OSError:
+        pass
+
+
 def command(args, log, timeout=1800, env=None, cwd=None, progress=None):
     Path(log).parent.mkdir(parents=True, exist_ok=True)
     with Path(log).open('a') as handle:
         process = subprocess.Popen([str(x) for x in args], stdout=handle, stderr=subprocess.STDOUT,
-                                   env=env, cwd=cwd, start_new_session=True)
+                                   env=env, cwd=cwd, **popen_session_kwargs())
         try:
             deadline = time.monotonic() + timeout
             while True:
@@ -126,17 +153,16 @@ def command(args, log, timeout=1800, env=None, cwd=None, progress=None):
                     event(progress, pid=process.pid, log=Path(log).name, recent_output=tail)
         except BaseException:
             try:
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
+                terminate_process(process, force=False)
                 process.wait(timeout=10)
+            except Exception:
+                pass
             finally:
+                terminate_process(process, force=True)
                 try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                    process.wait(timeout=5)
+                except Exception:
                     pass
-                process.wait()
             raise
     if code:
         tail = Path(log).read_text(errors='replace')[-10000:]

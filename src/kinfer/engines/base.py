@@ -13,7 +13,18 @@ import tarfile
 import tempfile
 import time
 
-from ..common import command, enforce_context, event, read_json, redact_args, request_json, sha256_file, write_json
+from ..common import (
+    command,
+    enforce_context,
+    event,
+    popen_session_kwargs,
+    read_json,
+    redact_args,
+    request_json,
+    sha256_file,
+    terminate_process,
+    write_json,
+)
 from ..processes import OwnedProcesses
 from ..telemetry import TelemetrySampler, Trace, read_host_memory
 
@@ -272,7 +283,7 @@ class BaseServer:
             self.process = subprocess.Popen(
                 self.trace.launch(self.args),
                 stdout=self.handle, stderr=subprocess.STDOUT,
-                env=env, start_new_session=True,
+                env=env, **popen_session_kwargs(),
             )
             self.owned_processes = OwnedProcesses(self.process.pid)
             self.telemetry.attach(self.process.pid)
@@ -319,19 +330,13 @@ class BaseServer:
             if self.process and self.process.poll() is None:
                 if self.owned_processes:
                     self.owned_processes.kill(signal.SIGTERM)
-                try:
-                    os.killpg(self.process.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
+                terminate_process(self.process, force=False)
                 try:
                     self.process.wait(timeout=15)
                 except subprocess.TimeoutExpired:
                     if self.owned_processes:
-                        self.owned_processes.kill(signal.SIGKILL)
-                    try:
-                        os.killpg(self.process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                        self.owned_processes.kill(getattr(signal, 'SIGKILL', signal.SIGTERM))
+                    terminate_process(self.process, force=True)
                     self.process.wait(timeout=10)
             self.telemetry.stop()
             write_json(self.output / f"{self.profile['id']}.telemetry-summary.json",

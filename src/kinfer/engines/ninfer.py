@@ -76,7 +76,7 @@ def _ensure_ninfer_system_deps(source, log):
     has_zlib = bool(shutil.which('pkg-config')) and subprocess.run(
         ['pkg-config', '--exists', 'zlib']).returncode == 0
     if not (all(shutil.which(b) for b in needed_bins) and has_zlib):
-        if Path('/kaggle/working').exists() and os.geteuid() == 0:
+        if Path('/kaggle/working').exists() and hasattr(os, 'geteuid') and os.geteuid() == 0:
             event('build_stage', engine='ninfer', stage='apt_install_deps')
             command(['apt-get', 'update', '-qq'], log, timeout=300)
             command(['apt-get', 'install', '-y', '--no-install-recommends',

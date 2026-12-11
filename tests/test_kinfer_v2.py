@@ -304,3 +304,17 @@ def test_ui_panel_table_and_select_fallback(monkeypatch):
     assert ui.select('Preset', [('fast', 'a'), ('quality', 'b')]) == 1
     monkeypatch.setattr('builtins.input', lambda _prompt='': 'q')
     assert ui.select('Preset', ['fast', 'quality']) is None
+
+
+def test_normalize_token_and_no_bare_killpg():
+    from kinfer.kaggle_auth import normalize_token
+
+    assert normalize_token('  KGAT_abc123  ') == 'KGAT_abc123'
+    assert normalize_token('"KGAT_abc123"') == 'KGAT_abc123'
+    assert normalize_token('KAGGLE_API_TOKEN_5="KGAT_abc123"') == 'KGAT_abc123'
+    assert normalize_token("export KAGGLE_API_TOKEN='KGAT_abc123'") == 'KGAT_abc123'
+    # Ensure os.killpg is only called inside common.terminate_process (guarded by hasattr).
+    for py in (ROOT / 'src/kinfer').rglob('*.py'):
+        if py.name == 'common.py':
+            continue
+        assert 'os.killpg' not in py.read_text(), f'unguarded os.killpg in {py}'
