@@ -1,0 +1,92 @@
+name: CI (Windows + Linux)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Run full pytest suite
+        shell: bash
+        run: |
+          uv venv --python 3.12 .ci-venv
+          uv pip install --python .ci-venv -e . pytest
+          PY=$(ls .ci-venv/Scripts/python.exe .ci-venv/bin/python 2>/dev/null | head -n 1)
+          "$PY" -m pytest -v
+
+      - name: Test uv tool install and CLI commands (non-admin)
+        shell: bash
+        run: |
+          uv tool install --force .
+          export PATH="$HOME/.local/bin:$PATH"
+          kinfer --version
+          kinfer --help
+          kinfer banner --no-anim
+          kinfer accounts list
+          kinfer local --preset fast --dry-run > /dev/null
+          kinfer local --preset quality --dry-run > /dev/null
+
+      - name: Verify bundled kaggle CLI, six, client auto-attach, and Windows UI helpers
+        shell: bash
+        run: |
+          PY=$(ls "$HOME/.local/share/uv/tools/kinfer/bin/python" "$APPDATA/uv/tools/kinfer/Scripts/python.exe" 2>/dev/null | head -n 1)
+          echo "Tool python: $PY"
+          "$PY" -c "
+          import json, os, subprocess, tempfile
+          from pathlib import Path
+          from kinfer import ui
+          from kinfer.kaggle_auth import find_kaggle_cli, _kaggle_cli_works, accounts_file_path
+          from kinfer.clients import attach_client, detach_client, client_config_path, CLIENTS
+
+          assert set(CLIENTS) == {'opencode', 'codex', 'pi'}
+          cli = find_kaggle_cli()
+          print('Resolved kaggle CLI:', cli)
+          assert cli is not None, 'kaggle CLI not found'
+          assert _kaggle_cli_works(cli), 'kaggle CLI failed version/import check'
+          if os.name == 'nt':
+              assert cli.lower().endswith('.exe'), f'Expected .exe on Windows, got {cli}'
+          res = subprocess.run([cli, '--version'], capture_output=True, text=True, encoding='utf-8', check=True)
+          print('Kaggle version:', res.stdout.strip())
+
+          # Exercise panel/table Unicode rendering under real platform stdout
+          print(ui.panel('Kinfer CI', [('OS', os.name), ('Kaggle', res.stdout.strip())]))
+          print(ui.table(['Preset', 'Code', 'Prose'], [['fast', '168.2 t/s', '199.6 t/s']]))
+
+          # Exercise real config file attach/detach for OpenCode, Codex CLI, and Pi
+          sess = {'url': 'https://ci.trycloudflare.com', 'base_url': 'https://ci.trycloudflare.com/v1',
+                  'api_key': 'sk-kinfer-ci', 'model': 'kinfer', 'context': 65536, 'preset': 'fast'}
+          for c in ('opencode', 'codex', 'pi'):
+              info = attach_client(c, sess)
+              assert Path(info['config']).is_file()
+          for c in ('opencode', 'codex', 'pi'):
+              detach_client(c)
+          print('Client attach/detach OK on', os.name)
+          "
+
+      - name: Test pip install in fresh venv from unrelated directory
+        shell: bash
+        run: |
+          WORK=$(mktemp -d)
+          uv venv --python 3.12 --seed "$WORK/venv"
+          PIP=$(ls "$WORK/venv/Scripts/pip.exe" "$WORK/venv/bin/pip" 2>/dev/null | head -n 1)
+          KINFER=$(ls "$WORK/venv/Scripts/kinfer.exe" "$WORK/venv/bin/kinfer" 2>/dev/null | head -n 1)
+          "$PIP" install -q .
+          (cd "$WORK" && "$KINFER" --version && "$KINFER" local --preset fast --dry-run > /dev/null)
+          rm -rf "$WORK"

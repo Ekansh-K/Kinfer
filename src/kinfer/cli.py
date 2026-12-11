@@ -351,7 +351,7 @@ def _connect_flow():
 
 MENU = [
     ('Start server', 'Launch a private dual-T4 OpenAI API on Kaggle', _start_server_flow),
-    ('Connect client', 'Auto-attach OpenCode, Codex, Pi, or Claude Code', _connect_flow),
+    ('Connect client', 'Auto-attach OpenCode, Codex CLI, or Pi', _connect_flow),
     ('Benchmark', 'Live Code + Prose TPS on the active server', _bench_flow),
     ('Status', 'Server health and Kaggle GPU quotas', lambda: (_print_status(serve_status_info()), _print_quotas())),
     ('Accounts', 'Check quotas, add, or remove Kaggle accounts', _accounts_flow),
@@ -467,10 +467,10 @@ def main(argv=None):
 
     sub.add_parser('stop', help='Stop and delete the active Kaggle serving kernel')
 
-    p_conn = sub.add_parser('connect', help='Auto-attach active server to OpenCode, Codex, Pi, or Claude Code')
+    p_conn = sub.add_parser('connect', help='Auto-attach active server to OpenCode, Codex CLI, or Pi')
     p_conn.add_argument('client', nargs='?', choices=[*CLIENTS.keys(), 'all'], default=None)
 
-    p_disc = sub.add_parser('disconnect', help='Remove Kinfer config from OpenCode, Codex, Pi, or Claude Code')
+    p_disc = sub.add_parser('disconnect', help='Remove Kinfer config from OpenCode, Codex CLI, or Pi')
     p_disc.add_argument('client', choices=[*CLIENTS.keys(), 'all'])
 
     p_banner = sub.add_parser('banner', help='Show the Kinfer metallic shine CLI logo intro')

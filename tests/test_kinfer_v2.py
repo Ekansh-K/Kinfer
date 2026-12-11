@@ -321,23 +321,24 @@ def test_normalize_token_and_no_bare_killpg():
 
 
 def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
-    from kinfer.clients import attach_client, client_config_path, detach_client, sync_connected_clients
+    import zipfile
+    from kinfer.clients import CLIENTS, attach_client, client_config_path, detach_client, sync_connected_clients
+    from kinfer.package import _zip_kinfer_source
 
+    assert set(CLIENTS) == {'opencode', 'codex', 'pi'}
     monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / '.config'))
+    monkeypatch.setenv('KINFER_ACCOUNTS_FILE', str(tmp_path / '.config/kinfer/accounts.env'))
 
     # Seed pre-existing user configs to confirm non-destructive merge.
     oc = client_config_path('opencode')
     oc.parent.mkdir(parents=True, exist_ok=True)
-    oc.write_text(json.dumps({'provider': {'existing': {'name': 'KeepMe'}}}) + '\n')
+    oc.write_text(json.dumps({'provider': {'existing': {'name': 'KeepMe'}}}) + '\n', encoding='utf-8')
 
     cx = client_config_path('codex')
     cx.parent.mkdir(parents=True, exist_ok=True)
-    cx.write_text('model = "gpt-5"\nmodel_provider = "openai"\n')
-
-    cl = client_config_path('claude')
-    cl.parent.mkdir(parents=True, exist_ok=True)
-    cl.write_text(json.dumps({'env': {'ANTHROPIC_MODEL': 'claude-orig', 'OTHER': '1'}}) + '\n')
+    cx.write_text('model = "gpt-5"\nmodel_provider = "openai"\n', encoding='utf-8')
 
     session1 = {
         'url': 'https://one.trycloudflare.com',
@@ -347,36 +348,38 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
         'context': 131072,
         'preset': 'fast',
     }
-    for cid in ('opencode', 'codex', 'pi', 'claude'):
+    for cid in ('opencode', 'codex', 'pi'):
         attach_client(cid, session1)
 
-    oc_data = json.loads(oc.read_text())
+    oc_data = json.loads(oc.read_text(encoding='utf-8'))
     assert 'existing' in oc_data['provider']
     assert oc_data['provider']['kinfer']['options']['baseURL'] == 'https://one.trycloudflare.com/v1'
     assert oc_data['provider']['kinfer']['models']['kinfer']['limit']['context'] == 131072
 
-    cx_text = cx.read_text()
+    cx_text = cx.read_text(encoding='utf-8')
     assert 'model = "gpt-5"' in cx_text and '[profiles.kinfer]' in cx_text and 'wire_api = "responses"' in cx_text
 
-    pi_data = json.loads(client_config_path('pi').read_text())
+    pi_data = json.loads(client_config_path('pi').read_text(encoding='utf-8'))
     assert pi_data['providers']['kinfer']['baseUrl'] == 'https://one.trycloudflare.com/v1'
     assert pi_data['providers']['kinfer']['models'][0]['contextWindow'] == 131072
 
-    cl_data = json.loads(cl.read_text())
-    assert cl_data['env']['ANTHROPIC_BASE_URL'] == 'https://one.trycloudflare.com'
-    assert cl_data['env']['OTHER'] == '1'
-
-    # Auto-sync updates all 4 to a fresh tunnel URL.
+    # Auto-sync updates all 3 to a fresh tunnel URL.
     session2 = {**session1, 'url': 'https://two.trycloudflare.com', 'base_url': 'https://two.trycloudflare.com/v1', 'api_key': 'sk-kinfer-key2'}
     synced = sync_connected_clients(session2)
-    assert len(synced) == 4
-    assert json.loads(oc.read_text())['provider']['kinfer']['options']['baseURL'] == 'https://two.trycloudflare.com/v1'
-    assert 'https://two.trycloudflare.com/v1' in cx.read_text()
+    assert len(synced) == 3
+    assert json.loads(oc.read_text(encoding='utf-8'))['provider']['kinfer']['options']['baseURL'] == 'https://two.trycloudflare.com/v1'
+    assert 'https://two.trycloudflare.com/v1' in cx.read_text(encoding='utf-8')
 
-    # Detach removes only Kinfer entries and restores pre-existing Claude env.
-    for cid in ('opencode', 'codex', 'pi', 'claude'):
+    # Detach removes only Kinfer entries.
+    for cid in ('opencode', 'codex', 'pi'):
         detach_client(cid)
-    assert 'kinfer' not in json.loads(oc.read_text())['provider']
-    assert 'existing' in json.loads(oc.read_text())['provider']
-    assert '[profiles.kinfer]' not in cx.read_text() and 'model = "gpt-5"' in cx.read_text()
-    assert json.loads(cl.read_text())['env'] == {'ANTHROPIC_MODEL': 'claude-orig', 'OTHER': '1'}
+    assert 'kinfer' not in json.loads(oc.read_text(encoding='utf-8'))['provider']
+    assert 'existing' in json.loads(oc.read_text(encoding='utf-8'))['provider']
+    assert '[profiles.kinfer]' not in cx.read_text(encoding='utf-8') and 'model = "gpt-5"' in cx.read_text(encoding='utf-8')
+
+    # Zip source bundle must always use POSIX forward slashes (even when packaged on Windows).
+    payload, _, _ = _zip_kinfer_source(ROOT)
+    with zipfile.ZipFile(__import__('io').BytesIO(payload)) as zf:
+        names = zf.namelist()
+        assert names and all('\\' not in n for n in names)
+        assert 'src/kinfer/configs/protocol.json' in names

@@ -34,21 +34,21 @@ def config_path(rel, root=None):
 
 
 def read_json(path):
-    return json.loads(Path(path).read_text())
+    return json.loads(Path(path).read_text(encoding='utf-8'))
 
 
 def write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + '.tmp')
-    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + '\n')
+    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
     temporary.replace(path)
 
 
 def append_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open('a') as handle:
+    with path.open('a', encoding='utf-8') as handle:
         handle.write(json.dumps(value, ensure_ascii=False) + '\n')
         handle.flush()
 
@@ -165,7 +165,7 @@ def command(args, log, timeout=1800, env=None, cwd=None, progress=None):
                     pass
             raise
     if code:
-        tail = Path(log).read_text(errors='replace')[-10000:]
+        tail = Path(log).read_text(encoding='utf-8', errors='replace')[-10000:]
         raise RuntimeError(f'Command failed ({code}): {args[0]}\n{tail}')
 
 

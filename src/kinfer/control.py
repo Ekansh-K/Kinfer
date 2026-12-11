@@ -14,7 +14,7 @@ import urllib.request
 from .bench import format_benchmark_table, quick_benchmark
 from .common import config_path, read_json, request_json, write_json
 from .kaggle_auth import (
-    DEFAULT_SESSION_FILE,
+    accounts_file_path,
     ensure_kaggle_cli,
     inspect_all_accounts,
     load_accounts,
@@ -82,15 +82,20 @@ def parse_tunnel_ready(log_text):
     return latest_tunnel, runtime_mode
 
 
+def _default_session_file():
+    return accounts_file_path().parent / 'session.json'
+
+
 def session_file_path(root=None):
     """Return active session file path, preferring user config dir and checking local cwd fallback."""
-    if DEFAULT_SESSION_FILE.exists():
-        return DEFAULT_SESSION_FILE
+    default_file = _default_session_file()
+    if default_file.exists():
+        return default_file
     if root is not None:
         local = Path(root) / SESSION_FILENAME
         if local.exists():
             return local
-    return DEFAULT_SESSION_FILE
+    return default_file
 
 
 def load_session(root=None):
@@ -99,7 +104,7 @@ def load_session(root=None):
 
 
 def _save_session(session, root=None):
-    dest = DEFAULT_SESSION_FILE
+    dest = _default_session_file()
     write_json(dest, session)
     try:
         os.chmod(dest, 0o600)
@@ -543,7 +548,7 @@ def main():
             res = call_kaggle(job['account'], ['kernels', 'logs', '--follow', handle], timeout=20)
             path = (args.root or Path.cwd()) / 'scratch/logs' / f'{name}.log'
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(res.stdout + res.stderr)
+            path.write_text(res.stdout + res.stderr, encoding='utf-8')
             print(json.dumps({'job': name, 'handle': handle, 'saved_log': str(path),
                               'tail': res.stdout[-1500:]}))
         elif args.action == 'collect':

@@ -163,7 +163,7 @@ def _kaggle_cli_works(cli):
 
 def find_kaggle_cli():
     """Return path to a working kaggle CLI binary, preferring Kinfer's own venv."""
-    names = ('kaggle.exe', 'kaggle.cmd', 'kaggle') if os.name == 'nt' else ('kaggle',)
+    names = ('kaggle.exe', 'kaggle') if os.name == 'nt' else ('kaggle',)
     candidates = []
     # Check Kinfer's own venv first (do NOT .resolve() sys.executable, which follows symlinks out of the venv).
     for base in (Path(sys.executable).parent, Path(sys.executable).resolve().parent):
@@ -219,7 +219,7 @@ def ensure_kaggle_cli(auto_install=True):
 
 
 def _account_env(token, profile_dir):
-    env = {k: v for k, v in os.environ.items() if not k.startswith('KAGGLE_')}
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith('KAGGLE_')}
     env.update(
         KAGGLE_CONFIG_DIR=str(profile_dir),
         HOME=str(profile_dir),

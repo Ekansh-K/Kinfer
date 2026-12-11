@@ -4,16 +4,22 @@ Run multimodal `Qwen/Qwen4-35B-A3B` (text + vision, 64K to 256K context) as a pr
 
 ## Install
 
-With `uv` (recommended):
+With `uv` (recommended, Linux / Windows / macOS):
 
 ```sh
 uv tool install git+https://github.com/Ekansh-K/Kinfer.git
 ```
 
-Or with `pip`:
+Or with `pip` (Python 3.11+):
 
 ```sh
 pip install git+https://github.com/Ekansh-K/Kinfer.git
+```
+
+Update to the latest version (close any running `kinfer` window first on Windows; run in a normal non-admin terminal):
+
+```sh
+uv tool install --refresh --force git+https://github.com/Ekansh-K/Kinfer.git
 ```
 
 ## Quick start
@@ -37,6 +43,9 @@ kinfer accounts add
 # Start a private dual-T4 server (auto-picks highest-quota account, downloads SM75 binary, opens HTTPS tunnel)
 kinfer serve --preset fast --qsa-top-blocks 256
 kinfer serve --preset quality
+
+# Auto-attach active server to OpenCode, Codex CLI, or Pi (auto-syncs on future starts)
+kinfer connect opencode      # or: codex | pi | all
 
 # Quick live Code + Prose TPS benchmark
 kinfer bench

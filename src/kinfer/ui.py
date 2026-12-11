@@ -16,8 +16,22 @@ WARN = (255, 195, 95)
 ERR = (255, 115, 115)
 SEL_BG = (14, 52, 86)
 
+def _enable_windows_vt():
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            return
+    except Exception:
+        pass
+    os.system('')
+
+
 if os.name == 'nt':
-    os.system('')  # enable ANSI escape handling in Windows consoles
+    _enable_windows_vt()
     for _stream in (sys.stdout, sys.stderr):
         if hasattr(_stream, 'reconfigure'):
             try:
@@ -129,6 +143,11 @@ def prompt(text, default=None, secret=False):
                 sys.stdout.write('\n')
                 raise Cancelled
             if ch in ('\r', '\n'):
+                # Drain any trailing LF from a CRLF paste so it does not submit the next prompt.
+                while msvcrt.kbhit():
+                    nxt = msvcrt.getwch()
+                    if nxt not in ('\r', '\n'):
+                        break
                 break
             if ch == '\x16':  # Ctrl+V
                 _append_chars(buf, _read_clipboard(), secret)
@@ -263,7 +282,7 @@ def _read_key(raw=False):
             return {'H': 'up', 'P': 'down'}.get(msvcrt.getwch(), '')
         if ch == '\x03':
             raise KeyboardInterrupt
-        return {'\r': 'enter', '\x1b': 'esc', '\x08': 'backspace', **nav}.get(ch, ch)
+        return {'\r': 'enter', '\n': 'enter', '\x1b': 'esc', '\x08': 'backspace', **nav}.get(ch, ch)
 
     import select as _select
     import termios

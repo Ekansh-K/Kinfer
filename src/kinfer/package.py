@@ -104,7 +104,7 @@ sys.argv = {serve_argv!r}
 from kinfer.serve import main
 main()
 '''
-    (destination / 'serve_kernel.py').write_text(script)
+    (destination / 'serve_kernel.py').write_text(script, encoding='utf-8')
     metadata = {
         'id': f'{owner}/{slug}',
         'title': title,
@@ -175,7 +175,7 @@ sys.argv = ['kinfer.run', '--root', str(root), '--job', {job_id!r}, '--output', 
 from kinfer.run import main
 main()
 '''
-    (destination / 'experiment.py').write_text(script)
+    (destination / 'experiment.py').write_text(script, encoding='utf-8')
     metadata = {
         'id': f"{job['owner']}/{job['slug']}",
         'title': job['title'],
