@@ -7,7 +7,7 @@ import sys
 import tarfile
 import urllib.request
 
-from ..common import command, config_path, enforce_sm75_kv, event, sha256_file, write_json
+from ..common import DEFAULT_SERVED_MODEL_NAME, command, config_path, enforce_sm75_kv, event, sha256_file, write_json
 from .base import BaseServer, checkout, cuda_driver_options, download_hf_file, import_runtime_archive
 
 
@@ -245,7 +245,7 @@ class NinferServer(BaseServer):
         args = [
             str(self.binary),
             str(bundle['model']),
-            '--model-id', str(profile.get('served_model_name', 'kinfer')),
+            '--model-id', str(profile.get('served_model_name', DEFAULT_SERVED_MODEL_NAME)),
             '--host', host,
             '--port', str(port),
             '--devices', '0,1',

@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 
+from .common import DEFAULT_SERVED_MODEL_NAME
 from .kaggle_auth import accounts_file_path
 
 CODEX_START = '# >>> kinfer >>>'
@@ -132,7 +133,7 @@ def _session_fields(session):
     if not base_url:
         raise RuntimeError('Active session has no live tunnel URL yet.')
     api_key = session.get('api_key') or ''
-    model = session.get('model') or 'kinfer'
+    model = session.get('model') or DEFAULT_SERVED_MODEL_NAME
     ctx = int(session.get('context') or 65536)
     preset = session.get('preset') or 'fast'
     return root_url, base_url, api_key, model, ctx, preset

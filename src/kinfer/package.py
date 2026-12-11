@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import zipfile
 
-from .common import PACKAGE_DIR, config_dir, config_path, enforce_context, read_json, write_json
+from .common import DEFAULT_SERVED_MODEL_NAME, PACKAGE_DIR, config_dir, config_path, enforce_context, read_json, write_json
 from .serve import PRESETS
 
 
@@ -40,7 +40,7 @@ def _zip_kinfer_source(root=None, job_override=None):
 
 
 def package_serve(root, account, owner, slug, title, destination, preset='quality', context=65536,
-                  served_model_name='kinfer', api_key='', max_hours=8.5, qsa_top_blocks=None,
+                  served_model_name=DEFAULT_SERVED_MODEL_NAME, api_key='', max_hours=8.5, qsa_top_blocks=None,
                   extra_serve_args=None, kernel_sources=None, build_sm75_fork=False):
     """Package a private Kaggle dual-T4 serving kernel running kinfer.serve --tunnel."""
     destination = Path(destination)

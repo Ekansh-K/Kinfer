@@ -44,8 +44,8 @@ kinfer accounts add
 kinfer serve --preset fast --qsa-top-blocks 256
 kinfer serve --preset quality
 
-# Auto-attach active server to OpenCode, Codex CLI, or Pi (auto-syncs on future starts)
-kinfer connect opencode      # or: codex | pi | all
+# Auto-attach active server to OpenCode, Codex CLI, Pi, or copy creds for any custom client
+kinfer connect opencode      # or: codex | pi | custom
 
 # Quick live Code + Prose TPS benchmark
 kinfer bench
@@ -58,7 +58,7 @@ kinfer status
 kinfer stop
 ```
 
-Active connection details (`base_url`, `api_key`, `model = "kinfer"`) are saved in `~/.config/kinfer/session.json` (`chmod 600`). Point any OpenAI-compatible client (Cursor, OpenCode, Continue, OpenAI SDK) or Anthropic client (`/v1/messages`) at `base_url`.
+Active connection details (`base_url`, `api_key`, `model = "kinfer-Qwen4-35B"`) are saved in `~/.config/kinfer/session.json` (`chmod 600`). Run `kinfer connect custom` (or **Connect client -> Custom client**) to view and copy Base URL, API key, model name, and Bash/PowerShell env snippets directly to your clipboard.
 
 ## Presets and best TPS
 

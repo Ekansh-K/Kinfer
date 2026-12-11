@@ -47,23 +47,29 @@ jobs:
           kinfer local --preset fast --dry-run > /dev/null
           kinfer local --preset quality --dry-run > /dev/null
 
-      - name: Verify bundled kaggle CLI, six, client auto-attach, and Windows UI helpers
+      - name: Verify bundled kaggle CLI, six, client auto-attach, clipboard round-trip, and Windows UI
         shell: bash
         run: |
           TOOL_DIR="$(uv tool dir)"
           if [ -f "$TOOL_DIR/kinfer/Scripts/python.exe" ]; then
             PY="$TOOL_DIR/kinfer/Scripts/python.exe"
+            PREFIX=""
           else
             PY="$TOOL_DIR/kinfer/bin/python"
+            sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xclip >/dev/null
+            PREFIX="xvfb-run -a"
           fi
           echo "Tool python: $PY"
-          "$PY" - <<'EOF'
+          $PREFIX "$PY" - <<'EOF'
           import os, subprocess
           from pathlib import Path
           from kinfer import ui
+          from kinfer.cli import custom_client_details
+          from kinfer.common import DEFAULT_SERVED_MODEL_NAME
           from kinfer.kaggle_auth import find_kaggle_cli, _kaggle_cli_works
           from kinfer.clients import attach_client, detach_client, CLIENTS
 
+          assert DEFAULT_SERVED_MODEL_NAME == 'kinfer-Qwen4-35B'
           assert set(CLIENTS) == {'opencode', 'codex', 'pi'}
           cli = find_kaggle_cli()
           print('Resolved kaggle CLI:', cli)
@@ -74,11 +80,22 @@ jobs:
           res = subprocess.run([cli, '--version'], capture_output=True, text=True, encoding='utf-8', check=True)
           print('Kaggle version:', res.stdout.strip())
 
-          print(ui.panel('Kinfer CI', [('OS', os.name), ('Kaggle', res.stdout.strip())]))
+          print(ui.panel('Kinfer CI', [('OS', os.name), ('Model', DEFAULT_SERVED_MODEL_NAME)]))
           print(ui.table(['Preset', 'Code', 'Prose'], [['fast', '168.2 t/s', '199.6 t/s']]))
 
+          # Real OS clipboard write -> read round-trip on both Windows (Win32) and Ubuntu (X11/xclip)
+          sample = 'https://ci.trycloudflare.com/v1\n$env:OPENAI_MODEL="kinfer-Qwen4-35B"'
+          ok, method = ui.copy_clipboard(sample)
+          print('Clipboard copy:', ok, method)
+          assert ok, f'copy_clipboard failed on {os.name}: {method}'
+          got = ui._read_clipboard()
+          assert got == sample, f'Clipboard mismatch: {got!r} != {sample!r}'
+          print('Clipboard round-trip OK via', method)
+
           sess = {'url': 'https://ci.trycloudflare.com', 'base_url': 'https://ci.trycloudflare.com/v1',
-                  'api_key': 'sk-kinfer-ci', 'model': 'kinfer', 'context': 65536, 'preset': 'fast'}
+                  'api_key': 'sk-kinfer-ci', 'model': DEFAULT_SERVED_MODEL_NAME, 'context': 65536, 'preset': 'fast'}
+          det = custom_client_details(sess)
+          assert det['model'] == 'kinfer-Qwen4-35B'
           for c in ('opencode', 'codex', 'pi'):
               info = attach_client(c, sess)
               assert Path(info['config']).is_file()

@@ -344,7 +344,7 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
         'url': 'https://one.trycloudflare.com',
         'base_url': 'https://one.trycloudflare.com/v1',
         'api_key': 'sk-kinfer-key1',
-        'model': 'kinfer',
+        'model': 'kinfer-Qwen4-35B',
         'context': 131072,
         'preset': 'fast',
     }
@@ -354,7 +354,7 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     oc_data = json.loads(oc.read_text(encoding='utf-8'))
     assert 'existing' in oc_data['provider']
     assert oc_data['provider']['kinfer']['options']['baseURL'] == 'https://one.trycloudflare.com/v1'
-    assert oc_data['provider']['kinfer']['models']['kinfer']['limit']['context'] == 131072
+    assert oc_data['provider']['kinfer']['models']['kinfer-Qwen4-35B']['limit']['context'] == 131072
 
     cx_text = cx.read_text(encoding='utf-8')
     assert 'model = "gpt-5"' in cx_text and '[profiles.kinfer]' in cx_text and 'wire_api = "responses"' in cx_text
@@ -383,3 +383,26 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
         names = zf.namelist()
         assert names and all('\\' not in n for n in names)
         assert 'src/kinfer/configs/protocol.json' in names
+
+
+def test_default_model_name_and_custom_client_snippets():
+    from kinfer.cli import custom_client_details
+    from kinfer.common import DEFAULT_SERVED_MODEL_NAME
+    from kinfer.serve import resolve
+
+    assert DEFAULT_SERVED_MODEL_NAME == 'kinfer-Qwen4-35B'
+    _, _, prof, _ = resolve(ROOT, preset='fast')
+    assert prof['served_model_name'] == 'kinfer-Qwen4-35B'
+
+    det = custom_client_details({
+        'url': 'https://demo.trycloudflare.com',
+        'base_url': 'https://demo.trycloudflare.com/v1',
+        'api_key': 'sk-kinfer-demo',
+    })
+    assert det['model'] == 'kinfer-Qwen4-35B'
+    assert 'export OPENAI_BASE_URL="https://demo.trycloudflare.com/v1"' in det['bash']
+    assert 'export OPENAI_API_KEY="sk-kinfer-demo"' in det['bash']
+    assert 'export OPENAI_MODEL="kinfer-Qwen4-35B"' in det['bash']
+    assert '$env:OPENAI_BASE_URL="https://demo.trycloudflare.com/v1"' in det['powershell']
+    assert '$env:OPENAI_API_KEY="sk-kinfer-demo"' in det['powershell']
+    assert '$env:OPENAI_MODEL="kinfer-Qwen4-35B"' in det['powershell']

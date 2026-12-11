@@ -13,6 +13,7 @@ import urllib.request
 
 
 MIN_CONTEXT_TOKENS = 65536
+DEFAULT_SERVED_MODEL_NAME = 'kinfer-Qwen4-35B'
 PACKAGE_DIR = Path(__file__).resolve().parent
 
 

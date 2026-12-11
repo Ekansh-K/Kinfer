@@ -86,27 +86,215 @@ class Cancelled(Exception):
     """Raised when the user presses esc in a prompt."""
 
 
-def _read_clipboard():
-    """Best-effort clipboard read for Ctrl+V inside terminal prompts."""
+def _win_copy_clipboard(text):
+    import ctypes
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+    user32.OpenClipboard.restype = ctypes.c_int
+    user32.EmptyClipboard.argtypes = []
+    user32.EmptyClipboard.restype = ctypes.c_int
+    user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    user32.SetClipboardData.restype = ctypes.c_void_p
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = ctypes.c_int
+    kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalUnlock.restype = ctypes.c_int
+    kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalFree.restype = ctypes.c_void_p
+
+    raw = (text + '\0').encode('utf-16-le')
+    hmem = kernel32.GlobalAlloc(0x0002, len(raw))  # GMEM_MOVEABLE
+    if not hmem:
+        return False
+    ptr = kernel32.GlobalLock(hmem)
+    if not ptr:
+        kernel32.GlobalFree(hmem)
+        return False
+    ctypes.memmove(ptr, raw, len(raw))
+    kernel32.GlobalUnlock(hmem)
+
+    if not user32.OpenClipboard(None):
+        kernel32.GlobalFree(hmem)
+        return False
+    try:
+        user32.EmptyClipboard()
+        if not user32.SetClipboardData(13, hmem):  # CF_UNICODETEXT
+            kernel32.GlobalFree(hmem)
+            return False
+        return True
+    finally:
+        user32.CloseClipboard()
+
+
+def _win_read_clipboard():
+    import ctypes
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+    user32.OpenClipboard.restype = ctypes.c_int
+    user32.GetClipboardData.argtypes = [ctypes.c_uint]
+    user32.GetClipboardData.restype = ctypes.c_void_p
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = ctypes.c_int
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalUnlock.restype = ctypes.c_int
+
+    if not user32.OpenClipboard(None):
+        return ''
+    try:
+        handle = user32.GetClipboardData(13)  # CF_UNICODETEXT
+        if not handle:
+            return ''
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return ''
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+def _emit_osc52(text):
+    if not getattr(sys.stdout, 'isatty', lambda: False)():
+        return False
+    import base64
+    b64 = base64.b64encode(text.encode('utf-8')).decode('ascii')
+    sys.stdout.write(f'\x1b]52;c;{b64}\x07')
+    sys.stdout.flush()
+    return True
+
+
+def copy_clipboard(text):
+    """Copy text to the OS clipboard across Windows, macOS, and Linux. Returns (ok, method)."""
     import subprocess
     if os.name == 'nt':
-        cmds = [['powershell', '-NoProfile', '-Command', 'Get-Clipboard']]
-    elif sys.platform == 'darwin':
+        try:
+            if _win_copy_clipboard(text):
+                return True, 'win32'
+        except Exception:
+            pass
+        if shutil.which('clip'):
+            try:
+                res = subprocess.run(['clip'], input=text.encode('utf-16-le'),
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+                if res.returncode == 0:
+                    return True, 'clip'
+            except Exception:
+                pass
+        return False, 'unavailable'
+
+    if sys.platform == 'darwin':
+        if shutil.which('pbcopy'):
+            try:
+                res = subprocess.run(['pbcopy'], input=text.encode('utf-8'),
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+                if res.returncode == 0:
+                    return True, 'pbcopy'
+            except Exception:
+                pass
+        return (_emit_osc52(text), 'osc52') if getattr(sys.stdout, 'isatty', lambda: False)() else (False, 'unavailable')
+
+    # Linux: prefer native clipboard daemons (DEVNULL avoids xclip/wl-copy background pipe hang).
+    cmds = []
+    if os.environ.get('WAYLAND_DISPLAY') and shutil.which('wl-copy'):
+        cmds.append(('wl-copy', ['wl-copy']))
+    if os.environ.get('DISPLAY'):
+        if shutil.which('xclip'):
+            cmds.append(('xclip', ['xclip', '-selection', 'clipboard']))
+        if shutil.which('xsel'):
+            cmds.append(('xsel', ['xsel', '--clipboard', '--input']))
+    if os.environ.get('KITTY_WINDOW_ID') and shutil.which('kitty'):
+        cmds.append(('kitty', ['kitty', '+kitten', 'clipboard']))
+
+    for name, cmd in cmds:
+        try:
+            res = subprocess.run(cmd, input=text.encode('utf-8'),
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+            if res.returncode == 0:
+                return True, name
+        except Exception:
+            pass
+
+    # Fallback: OSC 52 (persists in kitty/WezTerm/Alacritty/VS Code/SSH) and tkinter (X11).
+    osc_ok = _emit_osc52(text)
+    if os.environ.get('DISPLAY'):
+        try:
+            import tkinter
+            root = tkinter.Tk()
+            root.withdraw()
+            root.clipboard_clear()
+            root.clipboard_append(text)
+            root.update()
+            root.destroy()
+            return True, ('osc52+tkinter' if osc_ok else 'tkinter')
+        except Exception:
+            pass
+    if osc_ok:
+        return True, 'osc52'
+    return False, 'unavailable'
+
+
+def _read_clipboard():
+    """Best-effort clipboard read across Windows, macOS, and Linux."""
+    import subprocess
+    if os.name == 'nt':
+        try:
+            val = _win_read_clipboard()
+            if val:
+                return val
+        except Exception:
+            pass
+        if shutil.which('powershell'):
+            try:
+                res = subprocess.run(['powershell', '-NoProfile', '-Command', 'Get-Clipboard'],
+                                     capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=3)
+                if res.returncode == 0 and res.stdout:
+                    return res.stdout.rstrip('\r\n')
+            except Exception:
+                pass
+        return ''
+
+    if sys.platform == 'darwin':
         cmds = [['pbpaste']]
     else:
-        cmds = [
-            ['wl-paste', '-n'],
-            ['xclip', '-o', '-selection', 'clipboard'],
-            ['xsel', '-ob'],
-        ]
+        cmds = []
+        if os.environ.get('WAYLAND_DISPLAY'):
+            cmds.append(['wl-paste', '-n'])
+        if os.environ.get('DISPLAY'):
+            cmds.append(['xclip', '-o', '-selection', 'clipboard'])
+            cmds.append(['xsel', '-ob'])
+        if os.environ.get('KITTY_WINDOW_ID'):
+            cmds.append(['kitty', '+kitten', 'clipboard', '--get-clipboard'])
+
     for cmd in cmds:
         if shutil.which(cmd[0]):
             try:
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=2)
+                res = subprocess.run(cmd, capture_output=True, text=True,
+                                     encoding='utf-8', errors='replace', timeout=2)
                 if res.returncode == 0 and res.stdout:
                     return res.stdout
             except Exception:
                 pass
+
+    if os.name != 'nt' and sys.platform != 'darwin' and os.environ.get('DISPLAY'):
+        try:
+            import tkinter
+            root = tkinter.Tk()
+            root.withdraw()
+            val = root.clipboard_get()
+            root.destroy()
+            return val or ''
+        except Exception:
+            pass
     return ''
 
 

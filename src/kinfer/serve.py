@@ -8,7 +8,16 @@ import signal
 import threading
 import time
 
-from .common import config_path, enforce_context, enforce_sm75_kv, event, read_json, redact_args, write_json
+from .common import (
+    DEFAULT_SERVED_MODEL_NAME,
+    config_path,
+    enforce_context,
+    enforce_sm75_kv,
+    event,
+    read_json,
+    redact_args,
+    write_json,
+)
 from .engines import attach_dflash2_q8_0, build_engine, create_server, download_model_bundle, environment
 from .tunnel import CloudflareTunnel
 
@@ -64,7 +73,7 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
             ubatch=None, lookup_ngram=None, lookup_draft_tokens=None,
             tp_prompt_partials=None, qsa_top_blocks=None, prefix_reuse=True, vision=True,
             vision_residency='overlay', host='127.0.0.1', port=8080,
-            served_model_name='kinfer', api_key=None, cors=False):
+            served_model_name=DEFAULT_SERVED_MODEL_NAME, api_key=None, cors=False):
     enforce_context(context)
     if preset not in PRESETS:
         raise ValueError(f'Unknown preset {preset}; choose from {sorted(PRESETS)}')
@@ -146,7 +155,8 @@ def main():
     p.add_argument('--no-vision', action='store_true')
     p.add_argument('--host', default='127.0.0.1', help='Bind host (default 127.0.0.1)')
     p.add_argument('--port', type=int, default=8080, help='Bind port (default 8080; 0 picks a free port)')
-    p.add_argument('--served-model-name', default='kinfer', help='OpenAI API model name (default kinfer)')
+    p.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME,
+                   help=f'OpenAI API model name (default {DEFAULT_SERVED_MODEL_NAME})')
     p.add_argument('--api-key', default=None, help='Bearer/x-api-key required for /v1/* requests (or KINFER_API_KEY env)')
     p.add_argument('--cors', action='store_true', help='Send permissive CORS headers')
     p.add_argument('--tunnel', action='store_true', help='Expose the server over HTTPS via a Cloudflare Quick Tunnel')

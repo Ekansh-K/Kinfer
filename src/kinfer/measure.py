@@ -8,7 +8,7 @@ import time
 import urllib.request
 import zlib
 
-from .common import absolute_deadline, append_json, event, final_answer, write_json
+from .common import DEFAULT_SERVED_MODEL_NAME, absolute_deadline, append_json, event, final_answer, write_json
 
 
 def stream_request(base, endpoint, body, timeout=1800, on_first_token=None):
@@ -107,7 +107,7 @@ def vision_smoke(server, protocol, directory):
     png = make_vision_test_png()
     b64 = base64.b64encode(png).decode('ascii')
     body = {
-        'model': 'kinfer',
+        'model': DEFAULT_SERVED_MODEL_NAME,
         'messages': [{
             'role': 'user',
             'content': [
@@ -293,7 +293,7 @@ def retrieval_suite(server, protocol, directory, filler_tokens=63000):
         pos = int(len(filler) * fraction)
         content = server.detokenize(filler[:pos] + needle + filler[pos:])
         response = stream_request(server.base, '/v1/chat/completions', {
-            'model': 'kinfer',
+            'model': DEFAULT_SERVED_MODEL_NAME,
             'messages': [{'role': 'user', 'content': content + '\nReturn only the access code for Aster-472.'}],
             'max_tokens': 64,
             'temperature': 0.0,
@@ -321,7 +321,7 @@ def copy_lookup_bench(server, protocol, directory):
     passage_tokens = padding_tokens(server, 1800, 'prose')
     passage = server.detokenize(passage_tokens)
     body = {
-        'model': 'kinfer',
+        'model': DEFAULT_SERVED_MODEL_NAME,
         'messages': [{
             'role': 'user',
             'content': passage + '\n\nRepeat the text above word for word starting from Record 0.',
@@ -365,7 +365,7 @@ def thinking_math_bench(server, protocol, directory):
         'Show your reasoning carefully and end with "ANSWER: <number>".'
     )
     body = {
-        'model': 'kinfer',
+        'model': DEFAULT_SERVED_MODEL_NAME,
         'messages': [{'role': 'user', 'content': prompt}],
         'max_tokens': 1024,
         'temperature': 0.0,
@@ -404,7 +404,7 @@ def quality_request(server, task, protocol):
     gen = protocol['generation']
     effort = gen['reasoning_effort'] if thinking else 'off'
     body = {
-        'model': 'kinfer',
+        'model': DEFAULT_SERVED_MODEL_NAME,
         'messages': [{'role': 'user', 'content': task['prompt']}],
         'max_tokens': gen['max_tokens'],
         'temperature': gen['temperature'],

@@ -3,6 +3,8 @@ import json
 import time
 import urllib.request
 
+from .common import DEFAULT_SERVED_MODEL_NAME
+
 
 QUICK_PROMPTS = [
     (
@@ -98,7 +100,7 @@ def _run_stream_prompt(base_url, api_key, model, prompt, max_tokens=256, timeout
     }
 
 
-def quick_benchmark(base_url, api_key=None, model='kinfer', max_tokens=256, timeout=180):
+def quick_benchmark(base_url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, max_tokens=256, timeout=180):
     """Run quick Code and Prose streaming benchmarks and return structured TPS metrics."""
     results = {}
     for label, prompt in QUICK_PROMPTS:

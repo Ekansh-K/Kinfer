@@ -1,5 +1,5 @@
 """Multi-turn prefix reuse and cached-vs-cold state verification across GDN, QSA, and PLE."""
-from .common import append_json, event, final_answer, write_json
+from .common import DEFAULT_SERVED_MODEL_NAME, append_json, event, final_answer, write_json
 from .measure import padding_tokens, response_metadata, stream_request
 
 
@@ -87,7 +87,7 @@ def _chat_turn(server, protocol, messages, cache, max_tokens=128):
     event('chat_conversation_request_start', engine=server.engine, profile=server.profile['id'],
           turns=len(messages), cache_prompt=cache)
     body = {
-        'model': 'kinfer',
+        'model': DEFAULT_SERVED_MODEL_NAME,
         'messages': messages,
         'max_tokens': max_tokens,
         'temperature': 0.0,

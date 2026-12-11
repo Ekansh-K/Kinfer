@@ -15,6 +15,7 @@ from .clients import (
     load_connected,
     sync_connected_clients,
 )
+from .common import DEFAULT_SERVED_MODEL_NAME
 from .control import (
     launch_kaggle_serve,
     load_session,
@@ -133,7 +134,7 @@ def _print_serve_summary(session):
     rows = [
         ('Status', 'live' if session.get('base_url') else 'starting', ui.OK if session.get('base_url') else ui.WARN),
         ('Preset', f"{session['preset']} · {int(session['context']) // 1024}K context · {session.get('runtime') or 'runtime pending'}"),
-        ('Account', f"{session['account']} ({session['owner']})"),
+        ('Account', f"{session.get('account', '-')} ({session.get('owner', '-')})"),
         ('Kernel', session['handle']),
     ]
     if session.get('base_url'):
@@ -179,7 +180,7 @@ def _print_stop(res):
 def _resolve_target(args):
     url = getattr(args, 'url', None)
     api_key = getattr(args, 'api_key', None) or os.environ.get('KINFER_API_KEY')
-    model = getattr(args, 'served_model_name', 'kinfer')
+    model = getattr(args, 'served_model_name', DEFAULT_SERVED_MODEL_NAME)
     if not url:
         session = load_session()
         if session:
@@ -253,7 +254,7 @@ def _bench_flow():
     if not session or not session.get('url'):
         ui.warn('No active server. Start one first, or run `kinfer bench --url <url>`.')
         return True
-    url, key, model = session['url'], session.get('api_key'), session.get('model', 'kinfer')
+    url, key, model = session['url'], session.get('api_key'), session.get('model', DEFAULT_SERVED_MODEL_NAME)
     ui.step(f'Running Code + Prose benchmark against {url}...')
     report = quick_benchmark(url, api_key=key, model=model, max_tokens=256)
     print()
@@ -299,7 +300,86 @@ def _stop_flow():
     return True
 
 
-def _connect_flow():
+def custom_client_details(session):
+    """Build connection fields and copy-ready Bash / PowerShell env snippets for custom clients."""
+    base_url = (session.get('base_url') or (session.get('url', '').rstrip('/') + '/v1')).rstrip('/')
+    api_key = session.get('api_key') or ''
+    model = session.get('model') or DEFAULT_SERVED_MODEL_NAME
+    bash = (
+        f'export OPENAI_BASE_URL="{base_url}"\n'
+        f'export OPENAI_API_KEY="{api_key}"\n'
+        f'export OPENAI_MODEL="{model}"'
+    )
+    powershell = (
+        f'$env:OPENAI_BASE_URL="{base_url}"\n'
+        f'$env:OPENAI_API_KEY="{api_key}"\n'
+        f'$env:OPENAI_MODEL="{model}"'
+    )
+    return {
+        'base_url': base_url,
+        'api_key': api_key,
+        'model': model,
+        'bash': bash,
+        'powershell': powershell,
+    }
+
+
+def _print_custom_client_view(details, copied_msg=None):
+    rows = [
+        ('Base URL', details['base_url'], ui.ACCENT),
+        ('API key', details['api_key'] or '(none)', ui.ICE),
+        ('Model', details['model'], ui.OK),
+    ]
+    print()
+    print(ui.panel('Custom client (OpenAI-compatible)', rows))
+    print(f"\n  {ui.paint('Bash / zsh:', ui.STEEL, True)}")
+    for line in details['bash'].splitlines():
+        print(f"    {ui.paint(line, ui.ICE)}")
+    print(f"\n  {ui.paint('PowerShell:', ui.STEEL, True)}")
+    for line in details['powershell'].splitlines():
+        print(f"    {ui.paint(line, ui.ICE)}")
+    print()
+    if copied_msg:
+        ui.success(copied_msg)
+
+
+def _custom_client_flow(session, inside_alt=False):
+    details = custom_client_details(session)
+    if not ui.interactive():
+        _print_custom_client_view(details)
+        return True
+
+    copy_items = [
+        ('Copy Base URL', details['base_url'], 'Base URL'),
+        ('Copy API key', details['api_key'], 'API key'),
+        ('Copy Model name', details['model'], 'Model name'),
+        ('Copy Bash export snippet', details['bash'], 'Bash export snippet'),
+        ('Copy PowerShell $env: snippet', details['powershell'], 'PowerShell $env: snippet'),
+        ('Back', None, None),
+    ]
+    copied_msg = None
+    while True:
+        if inside_alt:
+            ui.clear()
+            render_intro_banner(animate=False)
+        _print_custom_client_view(details, copied_msg=copied_msg)
+        idx = ui.select(
+            'Copy to clipboard (one by one)',
+            [(label, (val.splitlines()[0][:52] if val else '')) for label, val, _ in copy_items],
+            hint='↑/↓ move · enter copy · esc back',
+        )
+        if idx is None or copy_items[idx][1] is None:
+            return False
+        _, payload, name = copy_items[idx]
+        ok, method = ui.copy_clipboard(payload)
+        if ok:
+            copied_msg = f'Copied {name} to clipboard ({method})'
+        else:
+            copied_msg = None
+            ui.warn(f'Clipboard unavailable ({method}); copy {name} from the panel above.')
+
+
+def _connect_flow(inside_alt=False):
     session = load_session()
     detected = detect_clients()
     items = []
@@ -311,7 +391,7 @@ def _connect_flow():
             tags.append('detected')
         tag_str = f"[{' · '.join(tags)}] " if tags else ''
         items.append((c['label'], f"{tag_str}{c['desc']}"))
-    items.append(('Connect all detected', 'Attach every detected CLI to the active server'))
+    items.append(('Custom client', 'Show Base URL, API key, model name, env snippets & copy to clipboard'))
     items.append(('Disconnect a client', 'Remove Kinfer config from a connected CLI'))
 
     idx = ui.select('Connect coding client', items)
@@ -334,24 +414,19 @@ def _connect_flow():
         ui.warn('No active server with a live tunnel URL. Start a server first.')
         return True
 
-    targets = (
-        [c['id'] for c in detected if c['installed']]
-        if idx == len(detected)
-        else [detected[idx]['id']]
-    )
-    if not targets:
-        ui.warn('No supported clients detected on PATH; select a specific client to write its config.')
-        return True
-    for cid in targets:
-        res = attach_client(cid, session)
-        ui.success(f"{CLIENTS[cid]['label']} connected -> {res['usage']}")
-        ui.step(f"Config: {res['config']}")
+    if idx == len(detected):
+        return _custom_client_flow(session, inside_alt=inside_alt)
+
+    cid = detected[idx]['id']
+    res = attach_client(cid, session)
+    ui.success(f"{CLIENTS[cid]['label']} connected -> {res['usage']}")
+    ui.step(f"Config: {res['config']}")
     return True
 
 
 MENU = [
     ('Start server', 'Launch a private dual-T4 OpenAI API on Kaggle', _start_server_flow),
-    ('Connect client', 'Auto-attach OpenCode, Codex CLI, or Pi', _connect_flow),
+    ('Connect client', 'OpenCode, Codex CLI, Pi, or copy creds for any custom client', lambda: _connect_flow(inside_alt=True)),
     ('Benchmark', 'Live Code + Prose TPS on the active server', _bench_flow),
     ('Status', 'Server health and Kaggle GPU quotas', lambda: (_print_status(serve_status_info()), _print_quotas())),
     ('Accounts', 'Check quotas, add, or remove Kaggle accounts', _accounts_flow),
@@ -434,7 +509,7 @@ def main(argv=None):
     p_serve.add_argument('--preset', choices=['fast', 'quality'], default='fast')
     p_serve.add_argument('--account', default='auto', help='Kaggle account number or auto (highest GPU quota)')
     p_serve.add_argument('--context', type=int, default=65536)
-    p_serve.add_argument('--served-model-name', default='kinfer')
+    p_serve.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME)
     p_serve.add_argument('--api-key', help='Custom bearer/x-api-key (default: generated per session)')
     p_serve.add_argument('--max-hours', type=float, default=8.5)
     p_serve.add_argument('--qsa-top-blocks', type=int, help='SM75 fork QSA top blocks (e.g. 256 or 512)')
@@ -455,20 +530,20 @@ def main(argv=None):
     p_bench = sub.add_parser('bench', help='Quick benchmark showing current Code TPS and Prose TPS')
     p_bench.add_argument('--url', help='Server URL (defaults to active session)')
     p_bench.add_argument('--api-key', help='API key (defaults to active session)')
-    p_bench.add_argument('--served-model-name', default='kinfer')
+    p_bench.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME)
     p_bench.add_argument('--tokens', type=int, default=256, help='Max output tokens per workload (default 256)')
     p_bench.add_argument('--json', action='store_true', dest='as_json')
 
     p_smoke = sub.add_parser('smoke', help='Verify /health, auth enforcement, /v1/models, streaming, and vision')
     p_smoke.add_argument('--url', help='Server URL (defaults to active session)')
     p_smoke.add_argument('--api-key', help='API key (defaults to active session)')
-    p_smoke.add_argument('--served-model-name', default='kinfer')
+    p_smoke.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME)
     p_smoke.add_argument('--vision', action='store_true')
 
     sub.add_parser('stop', help='Stop and delete the active Kaggle serving kernel')
 
-    p_conn = sub.add_parser('connect', help='Auto-attach active server to OpenCode, Codex CLI, or Pi')
-    p_conn.add_argument('client', nargs='?', choices=[*CLIENTS.keys(), 'all'], default=None)
+    p_conn = sub.add_parser('connect', help='Attach active server to OpenCode, Codex CLI, Pi, or show custom client creds')
+    p_conn.add_argument('client', nargs='?', choices=[*CLIENTS.keys(), 'custom'], default=None)
 
     p_disc = sub.add_parser('disconnect', help='Remove Kinfer config from OpenCode, Codex CLI, or Pi')
     p_disc.add_argument('client', choices=[*CLIENTS.keys(), 'all'])
@@ -545,15 +620,16 @@ def main(argv=None):
         _print_stop(stop_kaggle_serve())
     elif args.cmd == 'connect':
         if args.client is None:
-            _connect_flow()
+            _connect_flow(inside_alt=False)
         else:
             session = load_session()
             if not session or not session.get('base_url'):
                 raise SystemExit('No active server with a live tunnel URL. Start a server with `kinfer serve` first.')
-            targets = ([c['id'] for c in detect_clients() if c['installed']] or list(CLIENTS)) if args.client == 'all' else [args.client]
-            for cid in targets:
-                res = attach_client(cid, session)
-                ui.success(f"{CLIENTS[cid]['label']} connected -> {res['usage']} ({res['config']})")
+            if args.client == 'custom':
+                _custom_client_flow(session, inside_alt=False)
+            else:
+                res = attach_client(args.client, session)
+                ui.success(f"{CLIENTS[args.client]['label']} connected -> {res['usage']} ({res['config']})")
     elif args.cmd == 'disconnect':
         targets = list(CLIENTS) if args.client == 'all' else [args.client]
         for cid in targets:

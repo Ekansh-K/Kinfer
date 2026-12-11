@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 from .bench import format_benchmark_table, quick_benchmark
-from .common import config_path, read_json, request_json, write_json
+from .common import DEFAULT_SERVED_MODEL_NAME, config_path, read_json, request_json, write_json
 from .kaggle_auth import (
     accounts_file_path,
     ensure_kaggle_cli,
@@ -165,7 +165,7 @@ def push_and_wait_running(root, job_id, queue_wait_seconds=90, max_retries=3, st
             'note': 'remained_queued'}
 
 
-def smoke_endpoint(url, api_key=None, model='kinfer', run_vision=False, timeout=120):
+def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_vision=False, timeout=120):
     """Verify live /health, auth enforcement, /v1/models, streaming chat, and optional vision."""
     base = url.rstrip('/')
     if base.endswith('/v1'):
@@ -267,7 +267,7 @@ def smoke_endpoint(url, api_key=None, model='kinfer', run_vision=False, timeout=
 
 
 def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
-                        served_model_name='kinfer', api_key=None, max_hours=8.5,
+                        served_model_name=DEFAULT_SERVED_MODEL_NAME, api_key=None, max_hours=8.5,
                         qsa_top_blocks=None, use_sm75_fork=True, build_sm75_fork=False,
                         queue_wait_seconds=75, max_retries=8, wait_ready=True,
                         ready_timeout_seconds=900, run_smoke=True, run_vision_smoke=False,
@@ -468,7 +468,7 @@ def main():
     p.add_argument('--preset', choices=['quality', 'fast'], default='fast')
     p.add_argument('--account', default='auto', help='Kaggle account number or auto (highest GPU quota)')
     p.add_argument('--context', type=int, default=65536)
-    p.add_argument('--served-model-name', default='kinfer')
+    p.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME)
     p.add_argument('--api-key', help='Explicit bearer/x-api-key (default: generated per session)')
     p.add_argument('--max-hours', type=float, default=8.5)
     p.add_argument('--qsa-top-blocks', type=int, help='SM75 fork QSA top blocks (e.g. 256 or 512)')
