@@ -1,6 +1,38 @@
+```text
+                 =-=-=-=
+           -=-X░-░+░X░-░+░X-=-
+         \██████▓█▒=.▒▒.@▓████▓/
+       \\:# ████▓#: ▒:#▓████  / //
+      \░░░▒▒████▓▒▒▒▒▓████   ▒▒░░░/
+     |.@=.@=████▓=.▓████ / .@=.@=.@|
+    ||░:#▒▒#████▓████   #▒▒#:▒▒:#░░||
+    |+- ▒-  ████▓██   X ▒X  ▒+- ▒-  |
+    ||░░░▒▒@████   ████▓▒▒▒=.@=.░░░||
+     |##:##:██   : #▓████▓:# : # # |
+      /-X░▒/   █▓X+-X▒▓████▓ X+  ░\
+       //@/ ████▓.  ▒@  ▓████▓ ░\\
+         /██████▓█:▒▒▒▒#:░██████
+           -=- X - + X - + -=-
+                 =-=-=-=
+
+██  ██  ██  ██  ██  ██████  ██████  █████
+██ ██   ██  ███ ██  ██      ██      ██  ██
+████    ██  ██████  █████   █████   █████
+██ ██   ██  ██ ███  ██      ██      ██ ██
+██  ██  ██  ██  ██  ██      ██████  ██  ██
+```
+
 # Kinfer
 
-Run multimodal `Qwen/Qwen4-35B-A3B` (text + vision, 64K to 256K context) as a private OpenAI-compatible HTTPS API on Kaggle's free dual NVIDIA T4 GPUs, powered by NInfer v3 and our prebuilt SM75 CUDA fork ([v2.1.0-sm75](https://github.com/Ekansh-K/Kinfer/releases/tag/v2.1.0-sm75)).
+Run multimodal `Qwen/Qwen4-35B-A3B` (text + vision, 64K to 256K context) as a private OpenAI-compatible HTTPS API on Kaggle's free dual NVIDIA T4 GPUs.
+
+Instead of running stock NInfer, I built a custom-modified SM75 (Turing) version of the NInfer CUDA kernel ([v2.1.0-sm75](https://github.com/Ekansh-K/Kinfer/releases/tag/v2.1.0-sm75), patch in [ninfer-sm75-opt.patch](src/kinfer/configs/patches/ninfer-sm75-opt.patch)) specifically tuned for Kaggle's dual-T4 setup (2 x 15,360 MiB VRAM, 70 W TDP each, PCIe Gen3) to reach up to 199.6 t/s prose and 168.2 t/s code.
+
+What I have changed in the kernel and runtime so far:
+
+- **Native FP16 Tensor Core GEMMs (`sm75_mma.cuh`):** Replaced emulated BF16 paths on Turing SM75 with saturating FP16 MMA instructions, cutting 64K prefill TTFT from 68–75 s down to 57 s and boosting decode speed.
+- **Tiled QSA sparse-attention scoring (`qsa_indexer.cu`):** Added tiled indexer scoring and configurable `NINFER_QSA_TOP_BLOCKS` (`512` exact, `256` faster) to keep 64K, 128K, and 256K context fast.
+- **2x-packed tensor-parallel transfers (`tensor_parallel_words_kernel`):** Packed BF16 inter-GPU word exchanges across the PCIe link, paired with asymmetric `44,56` dual-T4 splits, tuned DFlash2 (`d7`) speculative decoding, and `GSQ-RCO-IQ2_S` + `rk4v4` KV on `fast`.
 
 ## Install
 
@@ -90,7 +122,7 @@ All benchmarks ran on Kaggle dual T4 GPUs (2 x 15,360 MiB VRAM, Turing SM75, 70 
 
 ## How it works
 
-- **Prebuilt SM75 CUDA fork:** Automatically downloads and SHA-256 verifies our custom Turing SM75 build from [v2.1.0-sm75](https://github.com/Ekansh-K/Kinfer/releases/tag/v2.1.0-sm75) (direct saturating FP16 Tensor Cores, tiled QSA scoring with `NINFER_QSA_TOP_BLOCKS`, and 2x-packed BF16 TP words; patch in [ninfer-sm75-opt.patch](src/kinfer/configs/patches/ninfer-sm75-opt.patch)).
+- **Prebuilt SM75 CUDA fork:** Automatically downloads and SHA-256 verifies my custom Turing SM75 build from [v2.1.0-sm75](https://github.com/Ekansh-K/Kinfer/releases/tag/v2.1.0-sm75) (direct saturating FP16 Tensor Cores, tiled QSA scoring with `NINFER_QSA_TOP_BLOCKS`, and 2x-packed BF16 TP words; patch in [ninfer-sm75-opt.patch](src/kinfer/configs/patches/ninfer-sm75-opt.patch)).
 - **Multi-account Kaggle orchestration:** Supports multiple Kaggle accounts, picks the account with the most GPU quota (`--account auto`), and automatically deletes and retries kernels that stay `QUEUED`.
 - **Private HTTPS serving:** Launches `ninfer-serve` with bearer API key auth, CORS, and a managed Cloudflare Quick Tunnel (`--protocol http2`) with automatic restart.
 
