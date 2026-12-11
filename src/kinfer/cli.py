@@ -425,8 +425,8 @@ def _connect_flow(inside_alt=False):
 
 
 MENU = [
-    ('Start server', 'Launch a private dual-T4 OpenAI API on Kaggle', _start_server_flow),
-    ('Connect client', 'OpenCode, Codex CLI, Pi, Claude Code, or custom client', lambda: _connect_flow(inside_alt=True)),
+    ('Start server', 'Launch a private Qwen4-35B server on Kaggle dual T4 GPUs', _start_server_flow),
+    ('Connect client', 'Connect to a pre-existing or custom client', lambda: _connect_flow(inside_alt=True)),
     ('Benchmark', 'Live Code + Prose TPS on the active server', _bench_flow),
     ('Status', 'Server health and Kaggle GPU quotas', lambda: (_print_status(serve_status_info()), _print_quotas())),
     ('Accounts', 'Check quotas, add, or remove Kaggle accounts', _accounts_flow),
