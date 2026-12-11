@@ -7,6 +7,14 @@ import sys
 from . import __version__, ui
 from .banner import render_intro_banner
 from .bench import format_benchmark_table, quick_benchmark
+from .clients import (
+    CLIENTS,
+    attach_client,
+    detach_client,
+    detect_clients,
+    load_connected,
+    sync_connected_clients,
+)
 from .control import (
     launch_kaggle_serve,
     load_session,
@@ -192,6 +200,9 @@ def _home_panel():
         rows.append(('Server', f"starting · {session['handle']}", ui.WARN))
     else:
         rows.append(('Server', 'none', ui.DIM))
+    connected = load_connected().get('clients') or []
+    if connected:
+        rows.append(('Clients', ', '.join(connected) + ' (auto-sync)', ui.ACCENT))
     print()
     print(ui.panel('Kinfer', rows))
 
@@ -230,6 +241,10 @@ def _start_server_flow():
         run_smoke=True, run_vision_smoke=False, progress_cb=ui.step,
     )
     _print_serve_summary(session)
+    if session.get('base_url'):
+        synced = sync_connected_clients(session)
+        for item in synced:
+            ui.success(f"Synced {CLIENTS[item['client']]['label']} -> {item['usage']}")
     return True
 
 
@@ -284,8 +299,59 @@ def _stop_flow():
     return True
 
 
+def _connect_flow():
+    session = load_session()
+    detected = detect_clients()
+    items = []
+    for c in detected:
+        tags = []
+        if c['connected']:
+            tags.append('connected')
+        elif c['installed']:
+            tags.append('detected')
+        tag_str = f"[{' · '.join(tags)}] " if tags else ''
+        items.append((c['label'], f"{tag_str}{c['desc']}"))
+    items.append(('Connect all detected', 'Attach every detected CLI to the active server'))
+    items.append(('Disconnect a client', 'Remove Kinfer config from a connected CLI'))
+
+    idx = ui.select('Connect coding client', items)
+    if idx is None:
+        return False
+
+    if idx == len(detected) + 1:
+        connected = [c for c in detected if c['connected']]
+        if not connected:
+            ui.warn('No clients are currently connected.')
+            return True
+        d_idx = ui.select('Disconnect which client?', [(c['label'], c['config_path']) for c in connected])
+        if d_idx is None:
+            return False
+        res = detach_client(connected[d_idx]['id'])
+        ui.success(f"Disconnected {connected[d_idx]['label']} ({res['config']})")
+        return True
+
+    if not session or not session.get('base_url'):
+        ui.warn('No active server with a live tunnel URL. Start a server first.')
+        return True
+
+    targets = (
+        [c['id'] for c in detected if c['installed']]
+        if idx == len(detected)
+        else [detected[idx]['id']]
+    )
+    if not targets:
+        ui.warn('No supported clients detected on PATH; select a specific client to write its config.')
+        return True
+    for cid in targets:
+        res = attach_client(cid, session)
+        ui.success(f"{CLIENTS[cid]['label']} connected -> {res['usage']}")
+        ui.step(f"Config: {res['config']}")
+    return True
+
+
 MENU = [
     ('Start server', 'Launch a private dual-T4 OpenAI API on Kaggle', _start_server_flow),
+    ('Connect client', 'Auto-attach OpenCode, Codex, Pi, or Claude Code', _connect_flow),
     ('Benchmark', 'Live Code + Prose TPS on the active server', _bench_flow),
     ('Status', 'Server health and Kaggle GPU quotas', lambda: (_print_status(serve_status_info()), _print_quotas())),
     ('Accounts', 'Check quotas, add, or remove Kaggle accounts', _accounts_flow),
@@ -401,6 +467,12 @@ def main(argv=None):
 
     sub.add_parser('stop', help='Stop and delete the active Kaggle serving kernel')
 
+    p_conn = sub.add_parser('connect', help='Auto-attach active server to OpenCode, Codex, Pi, or Claude Code')
+    p_conn.add_argument('client', nargs='?', choices=[*CLIENTS.keys(), 'all'], default=None)
+
+    p_disc = sub.add_parser('disconnect', help='Remove Kinfer config from OpenCode, Codex, Pi, or Claude Code')
+    p_disc.add_argument('client', choices=[*CLIENTS.keys(), 'all'])
+
     p_banner = sub.add_parser('banner', help='Show the Kinfer metallic shine CLI logo intro')
     p_banner.add_argument('--no-anim', action='store_true', help='Render static logo without shine sweep')
     p_banner.add_argument('--compact', action='store_true', help='Use compact emblem height')
@@ -442,9 +514,14 @@ def main(argv=None):
             progress_cb=(None if args.as_json else ui.step),
         )
         if args.as_json:
+            if session.get('base_url'):
+                sync_connected_clients(session)
             print(json.dumps({**session, 'api_key': f"*** ({session.get('session_file')})"}, indent=2))
         else:
             _print_serve_summary(session)
+            if session.get('base_url'):
+                for item in sync_connected_clients(session):
+                    ui.success(f"Synced {CLIENTS[item['client']]['label']} -> {item['usage']}")
     elif args.cmd == 'status':
         info = serve_status_info()
         if args.as_json:
@@ -466,6 +543,22 @@ def main(argv=None):
         print(json.dumps(smoke_endpoint(url, api_key=api_key, model=model, run_vision=args.vision), indent=2))
     elif args.cmd == 'stop':
         _print_stop(stop_kaggle_serve())
+    elif args.cmd == 'connect':
+        if args.client is None:
+            _connect_flow()
+        else:
+            session = load_session()
+            if not session or not session.get('base_url'):
+                raise SystemExit('No active server with a live tunnel URL. Start a server with `kinfer serve` first.')
+            targets = ([c['id'] for c in detect_clients() if c['installed']] or list(CLIENTS)) if args.client == 'all' else [args.client]
+            for cid in targets:
+                res = attach_client(cid, session)
+                ui.success(f"{CLIENTS[cid]['label']} connected -> {res['usage']} ({res['config']})")
+    elif args.cmd == 'disconnect':
+        targets = list(CLIENTS) if args.client == 'all' else [args.client]
+        for cid in targets:
+            res = detach_client(cid)
+            ui.success(f"Disconnected {CLIENTS[cid]['label']} ({res['config']})")
     elif args.cmd == 'banner':
         render_intro_banner(animate=not args.no_anim, compact=(True if args.compact else None))
     else:
