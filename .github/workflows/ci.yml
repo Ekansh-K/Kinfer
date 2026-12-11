@@ -50,10 +50,11 @@ jobs:
       - name: Verify bundled kaggle CLI, six, client auto-attach, and Windows UI helpers
         shell: bash
         run: |
-          if [ -n "${APPDATA:-}" ] && [ -f "$APPDATA/uv/tools/kinfer/Scripts/python.exe" ]; then
-            PY="$APPDATA/uv/tools/kinfer/Scripts/python.exe"
+          TOOL_DIR="$(uv tool dir)"
+          if [ -f "$TOOL_DIR/kinfer/Scripts/python.exe" ]; then
+            PY="$TOOL_DIR/kinfer/Scripts/python.exe"
           else
-            PY="$HOME/.local/share/uv/tools/kinfer/bin/python"
+            PY="$TOOL_DIR/kinfer/bin/python"
           fi
           echo "Tool python: $PY"
           "$PY" - <<'EOF'
