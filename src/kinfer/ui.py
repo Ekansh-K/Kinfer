@@ -18,6 +18,12 @@ SEL_BG = (14, 52, 86)
 
 if os.name == 'nt':
     os.system('')  # enable ANSI escape handling in Windows consoles
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, 'reconfigure'):
+            try:
+                _stream.reconfigure(encoding='utf-8', errors='replace')
+            except Exception:
+                pass
 
 
 def color_on():

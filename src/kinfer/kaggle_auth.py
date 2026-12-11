@@ -129,36 +129,61 @@ def redact_secrets(text, accounts=None):
     return text
 
 
+def _kaggle_cli_works(cli):
+    """Return True if the candidate kaggle binary imports and runs cleanly."""
+    try:
+        res = subprocess.run(
+            [cli, '--version'], capture_output=True, text=True,
+            encoding='utf-8', errors='replace', timeout=15,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
 def find_kaggle_cli():
-    """Return path to the kaggle CLI binary if installed, else None."""
-    sibling = Path(sys.executable).resolve().with_name('kaggle')
-    if sibling.is_file() and os.access(sibling, os.X_OK):
-        return str(sibling)
-    found = shutil.which('kaggle')
-    if found:
-        return found
-    for candidate in (Path.home() / '.local/bin/kaggle', Path('/usr/local/bin/kaggle')):
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
+    """Return path to a working kaggle CLI binary, preferring Kinfer's own venv."""
+    names = ('kaggle.exe', 'kaggle.cmd', 'kaggle') if os.name == 'nt' else ('kaggle',)
+    candidates = []
+    # Check Kinfer's own venv first (do NOT .resolve() sys.executable, which follows symlinks out of the venv).
+    for base in (Path(sys.executable).parent, Path(sys.executable).resolve().parent):
+        for name in names:
+            candidates.append(base / name)
+    which = shutil.which('kaggle')
+    if which:
+        candidates.append(Path(which))
+    if os.name != 'nt':
+        candidates += [Path.home() / '.local/bin/kaggle', Path('/usr/local/bin/kaggle')]
+
+    seen = set()
+    for cand in candidates:
+        key = str(cand)
+        if key in seen or not cand.is_file():
+            continue
+        seen.add(key)
+        if os.name != 'nt' and not os.access(cand, os.X_OK):
+            continue
+        if _kaggle_cli_works(key):
+            return key
     return None
 
 
 def install_kaggle_cli():
-    """Install the kaggle CLI using uv (preferred if present) or pip."""
+    """Install the kaggle CLI (with six, which kaggle>=2 imports) using uv or pip."""
     uv = shutil.which('uv')
     candidates = []
     if uv:
-        candidates.append([uv, 'pip', 'install', '--python', sys.executable, 'kaggle'])
-        candidates.append([uv, 'tool', 'install', 'kaggle'])
-    candidates.append([sys.executable, '-m', 'pip', 'install', '--quiet', 'kaggle'])
-    candidates.append([sys.executable, '-m', 'pip', 'install', '--user', '--quiet', 'kaggle'])
+        candidates.append([uv, 'pip', 'install', '--python', sys.executable, 'kaggle', 'six'])
+        candidates.append([uv, 'tool', 'install', '--force', '--with', 'six', 'kaggle'])
+    candidates.append([sys.executable, '-m', 'pip', 'install', '--quiet', 'kaggle', 'six'])
+    candidates.append([sys.executable, '-m', 'pip', 'install', '--user', '--quiet', 'kaggle', 'six'])
 
     last_err = ''
     for cmd in candidates:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        res = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
         if res.returncode == 0:
             cli = find_kaggle_cli()
-            if cli:
+            if cli and _kaggle_cli_works(cli):
                 return cli
         last_err = (res.stdout + '\n' + res.stderr).strip()[-600:]
     raise RuntimeError(f'Failed to install kaggle CLI automatically:\n{last_err}')
@@ -166,10 +191,10 @@ def install_kaggle_cli():
 
 def ensure_kaggle_cli(auto_install=True):
     cli = find_kaggle_cli()
-    if cli:
+    if cli and _kaggle_cli_works(cli):
         return cli
     if not auto_install:
-        raise RuntimeError('Kaggle CLI is not installed. Run `kinfer setup` or `uv tool install kaggle` / `pip install kaggle`.')
+        raise RuntimeError('Kaggle CLI is missing or broken. Run `kinfer setup` or `uv tool install --with six kaggle`.')
     return install_kaggle_cli()
 
 
@@ -180,6 +205,7 @@ def _account_env(token, profile_dir):
         HOME=str(profile_dir),
         USERPROFILE=str(profile_dir),
         PYTHONIOENCODING='utf-8',
+        PYTHONUTF8='1',
     )
     if ':' in token and not token.startswith('KGAT_'):
         user, key = token.split(':', 1)

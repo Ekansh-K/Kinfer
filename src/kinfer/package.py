@@ -22,7 +22,7 @@ def _zip_kinfer_source(root=None, job_override=None):
             rel_in_pkg = path.relative_to(pkg_root)
             if rel_in_pkg.parts and rel_in_pkg.parts[0] == 'configs':
                 continue
-            archive.write(path, Path('src/kinfer') / rel_in_pkg)
+            archive.write(path, (Path('src/kinfer') / rel_in_pkg).as_posix())
         for path in sorted(cfg_root.rglob('*')):
             if not path.is_file() or '__pycache__' in path.parts:
                 continue
@@ -30,11 +30,11 @@ def _zip_kinfer_source(root=None, job_override=None):
             arc_rel = Path('src/kinfer/configs') / rel_in_cfg
             if job_override is not None and rel_in_cfg == Path('jobs.json'):
                 job_id, job = job_override
-                info = zipfile.ZipInfo.from_file(path, str(arc_rel))
+                info = zipfile.ZipInfo.from_file(path, arc_rel.as_posix())
                 info.compress_type = zipfile.ZIP_DEFLATED
                 archive.writestr(info, json.dumps({job_id: job}, indent=2) + '\n')
             else:
-                archive.write(path, arc_rel)
+                archive.write(path, arc_rel.as_posix())
     payload = buf.getvalue()
     return payload, base64.b64encode(payload).decode('ascii'), hashlib.sha256(payload).hexdigest()
 
