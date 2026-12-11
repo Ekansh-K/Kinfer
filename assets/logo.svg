@@ -1,0 +1,459 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 536 444" width="536" height="444" role="img" aria-label="Kinfer">
+  <defs>
+    <linearGradient id="kaggle-fg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="536" y2="444">
+      <stop offset="0%" stop-color="#199CEB"/>
+      <stop offset="42%" stop-color="#20BEFF"/>
+      <stop offset="49%" stop-color="#DDF8FF"/>
+      <stop offset="56%" stop-color="#34C8FF"/>
+      <stop offset="100%" stop-color="#5CE0FF"/>
+    </linearGradient>
+    <linearGradient id="kaggle-edge" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="536" y2="444">
+      <stop offset="0%" stop-color="#137EC2"/>
+      <stop offset="49%" stop-color="#8CE4FF"/>
+      <stop offset="100%" stop-color="#20BEFF"/>
+    </linearGradient>
+    <linearGradient id="kaggle-tex" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="444">
+      <stop offset="0%" stop-color="#126BA3"/>
+      <stop offset="100%" stop-color="#249BE0"/>
+    </linearGradient>
+    <filter id="glow" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="2.0" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g filter="url(#glow)">
+    <text x="226.0" y="26.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="238.0" y="26.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="250.0" y="26.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="262.0" y="26.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="274.0" y="26.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="286.0" y="26.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="298.0" y="26.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="154.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="166.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="178.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="190.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">X</text>
+    <rect x="197.4" y="35.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <text x="214.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <rect x="221.4" y="35.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <text x="238.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">+</text>
+    <rect x="245.4" y="35.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <text x="262.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">X</text>
+    <rect x="269.4" y="35.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <text x="286.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <rect x="293.4" y="35.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <text x="310.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">+</text>
+    <rect x="317.4" y="35.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <text x="334.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">X</text>
+    <text x="346.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="358.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="370.0" y="46.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="130.0" y="66.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">\</text>
+    <rect x="136.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="148.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="160.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="184.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="196.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="220.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="232.8" y="54.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="250.0" y="66.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="262.0" y="66.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">.</text>
+    <rect x="268.8" y="54.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="280.8" y="54.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="298.0" y="66.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">.</text>
+    <text x="310.0" y="66.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">@</text>
+    <rect x="316.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="328.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="340.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="352.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="364.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="376.0" y="53.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <text x="394.0" y="66.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">/</text>
+    <text x="106.0" y="86.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">\</text>
+    <text x="118.0" y="86.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">\</text>
+    <text x="130.0" y="86.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <text x="142.0" y="86.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <rect x="160.0" y="73.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="73.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="184.0" y="73.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="196.0" y="73.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="73.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <text x="226.0" y="86.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <text x="238.0" y="86.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <rect x="256.8" y="74.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="274.0" y="86.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <text x="286.0" y="86.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <rect x="292.0" y="73.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="304.0" y="73.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="316.0" y="73.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="328.0" y="73.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="340.0" y="73.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <text x="382.0" y="86.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">/</text>
+    <text x="406.0" y="86.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">/</text>
+    <text x="418.0" y="86.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">/</text>
+    <text x="94.0" y="106.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">\</text>
+    <rect x="101.4" y="95.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="113.4" y="95.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="125.4" y="95.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="136.8" y="94.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="148.8" y="94.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="160.0" y="93.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="93.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="184.0" y="93.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="196.0" y="93.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="93.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="220.8" y="94.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="232.8" y="94.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="244.8" y="94.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="256.8" y="94.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="268.0" y="93.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="280.0" y="93.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="292.0" y="93.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="304.0" y="93.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="316.0" y="93.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="364.8" y="94.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="376.8" y="94.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="389.4" y="95.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="401.4" y="95.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="413.4" y="95.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <text x="430.0" y="106.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">/</text>
+    <text x="82.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <text x="94.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">.</text>
+    <text x="106.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">@</text>
+    <text x="118.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="130.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">.</text>
+    <text x="142.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">@</text>
+    <text x="154.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <rect x="160.0" y="113.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="113.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="184.0" y="113.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="196.0" y="113.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="113.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <text x="226.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="238.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">.</text>
+    <rect x="244.0" y="113.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="256.0" y="113.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="268.0" y="113.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="280.0" y="113.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="292.0" y="113.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <text x="322.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">/</text>
+    <text x="346.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">.</text>
+    <text x="358.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">@</text>
+    <text x="370.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="382.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">.</text>
+    <text x="394.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">@</text>
+    <text x="406.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="418.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">.</text>
+    <text x="430.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">@</text>
+    <text x="442.0" y="126.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <text x="70.0" y="146.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <text x="82.0" y="146.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <rect x="89.4" y="135.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <text x="106.0" y="146.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <text x="118.0" y="146.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <rect x="124.8" y="134.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="136.8" y="134.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="154.0" y="146.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <rect x="160.0" y="133.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="133.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="184.0" y="133.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="196.0" y="133.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="133.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="220.0" y="133.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="232.0" y="133.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="244.0" y="133.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="256.0" y="133.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <text x="310.0" y="146.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <rect x="316.8" y="134.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="328.8" y="134.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="346.0" y="146.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <text x="358.0" y="146.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <rect x="364.8" y="134.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="376.8" y="134.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="394.0" y="146.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <text x="406.0" y="146.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <rect x="413.4" y="135.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="425.4" y="135.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <text x="442.0" y="146.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <text x="454.0" y="146.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <text x="70.0" y="166.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <text x="82.0" y="166.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">+</text>
+    <text x="94.0" y="166.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <rect x="112.8" y="154.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="130.0" y="166.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <rect x="160.0" y="153.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="153.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="184.0" y="153.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="196.0" y="153.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="153.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="220.0" y="153.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="232.0" y="153.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <text x="286.0" y="166.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">X</text>
+    <rect x="304.8" y="154.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="322.0" y="166.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">X</text>
+    <rect x="352.8" y="154.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="370.0" y="166.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">+</text>
+    <text x="382.0" y="166.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <rect x="400.8" y="154.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="418.0" y="166.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="454.0" y="166.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <text x="70.0" y="186.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <text x="82.0" y="186.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <rect x="89.4" y="175.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="101.4" y="175.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="113.4" y="175.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="124.8" y="174.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="136.8" y="174.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="154.0" y="186.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">@</text>
+    <rect x="160.0" y="173.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="173.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="184.0" y="173.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="196.0" y="173.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="244.0" y="173.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="256.0" y="173.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="268.0" y="173.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="280.0" y="173.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="292.0" y="173.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="304.8" y="174.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="316.8" y="174.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="328.8" y="174.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="346.0" y="186.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="358.0" y="186.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">.</text>
+    <text x="370.0" y="186.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">@</text>
+    <text x="382.0" y="186.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="394.0" y="186.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">.</text>
+    <rect x="401.4" y="175.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="413.4" y="175.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="425.4" y="175.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <text x="442.0" y="186.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <text x="454.0" y="186.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <text x="82.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <text x="94.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <text x="106.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <text x="118.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <text x="130.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <text x="142.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <text x="154.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <rect x="160.0" y="193.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="193.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <text x="226.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <text x="250.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <rect x="256.0" y="193.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="268.0" y="193.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="280.0" y="193.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="292.0" y="193.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="304.0" y="193.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="316.0" y="193.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <text x="334.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <text x="346.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <text x="370.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <text x="394.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <text x="418.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <text x="442.0" y="206.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">|</text>
+    <text x="94.0" y="226.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">/</text>
+    <text x="106.0" y="226.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="118.0" y="226.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">X</text>
+    <rect x="125.4" y="215.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="136.8" y="214.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="154.0" y="226.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">/</text>
+    <rect x="196.0" y="213.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="213.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <text x="226.0" y="226.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">X</text>
+    <text x="238.0" y="226.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">+</text>
+    <text x="250.0" y="226.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="262.0" y="226.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">X</text>
+    <rect x="268.8" y="214.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="280.0" y="213.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="292.0" y="213.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="304.0" y="213.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="316.0" y="213.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="328.0" y="213.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="340.0" y="213.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <text x="370.0" y="226.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">X</text>
+    <text x="382.0" y="226.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">+</text>
+    <rect x="413.4" y="215.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <text x="430.0" y="226.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">\</text>
+    <text x="106.0" y="246.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">/</text>
+    <text x="118.0" y="246.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">/</text>
+    <text x="130.0" y="246.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">@</text>
+    <text x="142.0" y="246.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">/</text>
+    <rect x="160.0" y="233.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="233.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="184.0" y="233.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="196.0" y="233.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="233.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <text x="226.0" y="246.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">.</text>
+    <rect x="256.8" y="234.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="274.0" y="246.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">@</text>
+    <rect x="304.0" y="233.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="316.0" y="233.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="328.0" y="233.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="340.0" y="233.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="352.0" y="233.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="364.0" y="233.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="389.4" y="235.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <text x="406.0" y="246.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">\</text>
+    <text x="418.0" y="246.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">\</text>
+    <text x="130.0" y="266.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">/</text>
+    <rect x="136.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="148.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="160.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="184.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="196.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-edge)" opacity="0.88"/>
+    <rect x="220.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <text x="238.0" y="266.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <rect x="244.8" y="254.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="256.8" y="254.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="268.8" y="254.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <rect x="280.8" y="254.0" width="9.6" height="16.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.58"/>
+    <text x="298.0" y="266.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">#</text>
+    <text x="310.0" y="266.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">:</text>
+    <rect x="317.4" y="255.0" width="8.4" height="14.0" rx="1.4" fill="url(#kaggle-tex)" opacity="0.34"/>
+    <rect x="328.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="340.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="352.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="364.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="376.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="388.0" y="253.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <text x="154.0" y="286.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="166.0" y="286.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="178.0" y="286.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="202.0" y="286.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">X</text>
+    <text x="226.0" y="286.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="250.0" y="286.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">+</text>
+    <text x="274.0" y="286.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">X</text>
+    <text x="298.0" y="286.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="322.0" y="286.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">+</text>
+    <text x="346.0" y="286.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="358.0" y="286.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="370.0" y="286.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="226.0" y="306.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="238.0" y="306.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="250.0" y="306.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="262.0" y="306.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="274.0" y="306.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <text x="286.0" y="306.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">-</text>
+    <text x="298.0" y="306.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15.5" font-weight="700" fill="url(#kaggle-tex)">=</text>
+    <rect x="16.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="28.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="64.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="76.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="112.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="124.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="160.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="220.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="256.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="268.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="280.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="292.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="304.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="316.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="352.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="364.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="376.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="388.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="400.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="412.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="448.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="460.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="472.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="484.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="496.0" y="333.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="16.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="28.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="52.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="64.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="112.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="124.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="160.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="184.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="220.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="256.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="268.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="352.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="364.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="448.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="460.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="496.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="508.0" y="353.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="16.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="28.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="40.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="52.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="112.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="124.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="160.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="184.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="196.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="220.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="256.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="268.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="280.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="292.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="304.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="352.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="364.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="376.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="388.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="400.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="448.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="460.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="472.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="484.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="496.0" y="373.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="16.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="28.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="52.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="64.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="112.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="124.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="160.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="196.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="220.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="256.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="268.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="352.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="364.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="448.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="460.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="484.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="496.0" y="393.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="16.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="28.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="64.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="76.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="112.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="124.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="160.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="172.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="208.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="220.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="256.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="268.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="352.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="364.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="376.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="388.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="400.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="412.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="448.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="460.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="496.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+    <rect x="508.0" y="413.0" width="10.8" height="17.8" rx="1.6" fill="url(#kaggle-fg)"/>
+  </g>
+</svg>
