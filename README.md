@@ -4,6 +4,8 @@
 
 # Kinfer
 
+Current release **v0.1.5**. Download the wheel or source archive from [GitHub Releases](https://github.com/Ekansh-K/Kinfer/releases/tag/v0.1.5).
+
 Run multimodal `Qwen/Qwen4-35B-A3B` (text + vision, 64K to 256K context) as a private HTTPS API supporting both the **OpenAI API** (`/v1/chat/completions`, `/v1/responses`, `/v1/models`) and the **Anthropic API** (`/v1/messages`) on Kaggle's free dual NVIDIA T4 GPUs.
 
 Kinfer runs a custom-modified SM75 (Turing) fork of the NInfer CUDA kernel ([v2.1.0-sm75](https://github.com/Ekansh-K/Kinfer/releases/tag/v2.1.0-sm75), patch in [ninfer-sm75-opt.patch](src/kinfer/configs/patches/ninfer-sm75-opt.patch)) that I tuned specifically for Kaggle's dual-T4 setup (2 x 15,360 MiB VRAM, 70 W TDP each, PCIe Gen3) to reach up to 199.6 t/s prose and 168.2 t/s code.
@@ -52,7 +54,7 @@ kinfer setup
 kinfer accounts quota
 kinfer accounts add
 
-# Start a private dual-T4 server (auto-picks highest-quota account, downloads SM75 binary, opens HTTPS tunnel)
+# Start a private dual-T4 server with mounted weights and an HTTPS tunnel
 kinfer serve --preset fast --qsa-top-blocks 256
 kinfer serve --preset quality
 
@@ -79,7 +81,7 @@ Both presets run 2-GPU tensor parallelism (`--tensor-split 44,56`) with Vision e
 | Preset | Model | 80-Task Quality | Best Code TPS | Best Prose TPS | Best Median TPS | 64K TTFT | Peak VRAM (MiB) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `fast` | `GSQ-RCO-IQ2_S` (13.94 GiB) | 81.25% (`65/80`) | **168.2 t/s** | **199.6 t/s** | **182.4 t/s** | 57.6 s | `[9571, 8735]` |
-| `quality` (default) | `UD-Q4_K_M` (23.11 GiB) | 85.0% (`68/80`) | **130.1 t/s** | **196.7 t/s** | **147.5 t/s** | 57.4 s | `[13807, 14101]` |
+| `quality` | `UD-Q4_K_M` (23.11 GiB) | 85.0% (`68/80`) | **130.1 t/s** | **196.7 t/s** | **147.5 t/s** | 57.4 s | `[13807, 14101]` |
 
 ## Benchmark results
 
@@ -102,9 +104,13 @@ All benchmarks ran on Kaggle dual T4 GPUs (2 x 15,360 MiB VRAM, Turing SM75, 70 
 
 ## How it works
 
-- **Prebuilt SM75 CUDA fork:** Automatically downloads and SHA-256 verifies my custom Turing SM75 build from [v2.1.0-sm75](https://github.com/Ekansh-K/Kinfer/releases/tag/v2.1.0-sm75) (direct saturating FP16 Tensor Cores, tiled QSA scoring with `NINFER_QSA_TOP_BLOCKS`, and 2x-packed BF16 TP words; patch in [ninfer-sm75-opt.patch](src/kinfer/configs/patches/ninfer-sm75-opt.patch)).
-- **Multi-account Kaggle orchestration:** Supports multiple Kaggle accounts, picks the account with the most GPU quota (`--account auto`), and automatically deletes and retries kernels that stay `QUEUED`.
-- **Private HTTPS serving:** Launches `ninfer-serve` with bearer API key auth, CORS, and a managed Cloudflare Quick Tunnel (`--protocol http2`) with automatic restart.
+Kinfer mounts [the public serving dataset](https://www.kaggle.com/datasets/ekanshkhullar/kinfer-qwen4-35b-a3b-sm75-v1) in a private Kaggle kernel. NInfer reads the model and the 10.7 GiB Engram table directly from the mount. A Linux helper compiled with `cc -fopenmp` fills NInfer's GPU staging buffers in parallel and enables sequential reads as Engram loads into RAM. If compilation fails, Kinfer stages Engram in temporary storage. Both models already include DFlash2. The mounted path skips pip, Hugging Face downloads, and the quality model rewrite. If Kaggle omits the mount, Kinfer downloads the original files. Use `--no-dataset` to select that path explicitly.
+
+`kinfer serve` defaults to `fast` at 64K. A kernel still marked `QUEUED` 10 seconds after a successful push is deleted and resubmitted until one runs. If Kaggle rate limits a submission, Kinfer retries the same submission after 60 seconds and doubles that delay up to five minutes. Press Ctrl+C to cancel, or use `--max-retries 3` to stop after three attempts. `--queue-wait` sets the wait in seconds. The default for `kinfer local` is `quality`.
+
+Cloudflare starts when the Kaggle worker begins setup. Kinfer verifies the model during GPU loading and starts verifying Engram when NInfer requests the table. For each mounted file it hashes 8 MiB chunks in parallel, then hashes their binary SHA-256 digests in file order. The expected values in `protocol.json` are keyed by the original whole-file SHA-256. Files without a chunk checksum get a full sequential check. Kinfer reports readiness only after verification and local health checks pass.
+
+The startup smoke test measures time from launch through the first nonempty streamed token, including queue retries. `kinfer serve --json` reports this as `smoke.launch_to_first_token_s` alongside `attempts`, `running_s`, and `tunnel_s`. The separate `smoke.ttft_s` measures only the chat request.
 
 ## Development
 

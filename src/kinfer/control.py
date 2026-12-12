@@ -1,8 +1,10 @@
 """Manage private Kaggle jobs and live dual-T4 serving sessions across multiple Kaggle accounts."""
+from . import __version__
 import argparse
 import base64
 import json
 import os
+from itertools import count
 from pathlib import Path
 import re
 import secrets
@@ -20,12 +22,14 @@ from .kaggle_auth import (
     load_accounts,
     pick_best_account,
     run_kaggle,
+    validate_token,
 )
 from .measure import make_vision_test_png
 from .package import package, package_serve
 
 
 SESSION_FILENAME = '.kinfer-session.json'
+SERVE_QUEUE_WAIT = 10
 
 
 def call_kaggle(account, arguments, timeout=120):
@@ -39,11 +43,10 @@ def parse_status(stdout):
 
 def resolve_account_owner(account):
     """Look up the authenticated Kaggle username for a numbered account."""
-    res = call_kaggle(account, ['quota'], timeout=30)
-    match = re.search(r'Kaggle account\s+\S+:\s+([A-Za-z0-9_-]+)', res.stdout + '\n' + res.stderr)
-    if not match:
-        raise RuntimeError(f'Could not resolve username for Kaggle account {account}: {(res.stdout + res.stderr)[-400:]}')
-    return match.group(1)
+    entry = load_accounts().get(str(account))
+    if not entry:
+        raise RuntimeError(f'Kaggle account {account} is not configured. Run `kinfer setup`.')
+    return validate_token(entry['token'])
 
 
 def get_status(job):
@@ -165,7 +168,7 @@ def push_and_wait_running(root, job_id, queue_wait_seconds=90, max_retries=3, st
             'note': 'remained_queued'}
 
 
-def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_vision=False, timeout=120):
+def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_vision=False, timeout=120, launch_start=None):
     """Verify live /health, auth enforcement, /v1/models, streaming chat, and optional vision."""
     base = url.rstrip('/')
     if base.endswith('/v1'):
@@ -197,7 +200,7 @@ def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_visio
     req = urllib.request.Request(
         base + '/v1/chat/completions',
         data=json.dumps(body).encode(),
-        headers={'Content-Type': 'application/json', 'User-Agent': 'kinfer/2.1', **headers},
+        headers={'Content-Type': 'application/json', 'User-Agent': f'kinfer/{__version__}', **headers},
     )
     started = time.monotonic()
     first_chunk_s = None
@@ -239,6 +242,8 @@ def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_visio
         'reply_preview': ''.join(content_parts).strip()[:160],
     }
 
+    if launch_start is not None and first_chunk_s is not None:
+        result['launch_to_first_token_s'] = round(started + first_chunk_s - launch_start, 3)
     if run_vision:
         png_b64 = base64.b64encode(make_vision_test_png()).decode('ascii')
         vbody = {
@@ -250,7 +255,7 @@ def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_visio
                     {'type': 'image_url', 'image_url': {'url': f'data:image/png;base64,{png_b64}'}},
                 ],
             }],
-            'max_tokens': 128,
+            'max_tokens': 512,
             'temperature': 0.0,
         }
         vt0 = time.monotonic()
@@ -266,42 +271,52 @@ def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_visio
     return result
 
 
+def _delete_queued(account, handle):
+    result = call_kaggle(account, ['kernels', 'delete', handle, '--yes'], timeout=60)
+    if result.returncode:
+        raise RuntimeError(f'Could not delete queued kernel {handle}. Stopped before resubmitting.')
+
+
 def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
                         served_model_name=DEFAULT_SERVED_MODEL_NAME, api_key=None, max_hours=8.5,
                         qsa_top_blocks=None, use_sm75_fork=True, build_sm75_fork=False,
-                        queue_wait_seconds=75, max_retries=8, wait_ready=True,
+                        queue_wait_seconds=SERVE_QUEUE_WAIT, max_retries=0, wait_ready=True,
                         ready_timeout_seconds=900, run_smoke=True, run_vision_smoke=False,
-                        progress_cb=None):
+                        progress_cb=None, use_dataset=True, account_infos=None):
     """Launch a private Kaggle dual-T4 serving session with tunnel + bearer auth."""
+    started = time.monotonic()
+    if queue_wait_seconds <= 0 or max_retries < 0:
+        raise ValueError('Queue wait must be positive and retry limit must be non-negative')
     ensure_kaggle_cli(auto_install=True)
     protocol = read_json(config_path('protocol.json', root))
     fork_exports = ((protocol['runtime_pins']['ninfer'].get('sm75_fork') or {}).get('kaggle_exports') or {})
 
     if not account or str(account).lower() == 'auto':
         preferred = '5' if preset == 'quality' else '1'
-        account = pick_best_account(preferred=preferred)
+        if account_infos is None:
+            account_infos = inspect_all_accounts()
+        account = pick_best_account(preferred=preferred, infos=account_infos)
     account = str(account)
-    owner = resolve_account_owner(account)
+    owner = next((i['username'] for i in account_infos or [] if i['account'] == account and i.get('ok')), None)
+    if not owner:
+        owner = resolve_account_owner(account)
 
-    # Mount local private SM75 export if this account owns one; otherwise the kernel downloads
-    # our public GitHub Release SM75 fork automatically (~5 seconds on Kaggle).
+    use_dataset = bool(use_dataset and use_sm75_fork and protocol.get('serve_dataset'))
     kernel_sources = []
-    if use_sm75_fork and not build_sm75_fork and account in fork_exports:
+    if not use_dataset and use_sm75_fork and not build_sm75_fork and account in fork_exports:
         export_handle = fork_exports[account]
         if export_handle.startswith(owner + '/'):
             kernel_sources.append(export_handle)
 
     session_key = api_key or os.environ.get('KINFER_API_KEY') or f'sk-kinfer-{secrets.token_urlsafe(24)}'
-    tag = time.strftime('%m%d%H%M')
+    tag = time.strftime('%m%d%H%M%S') + secrets.token_hex(2)
     base_slug = f'kinfer-serve-{preset}-{tag}'
     base_title = f'Kinfer Serve {preset.capitalize()} {tag}'
 
     running_handle = None
     running_slug = None
-    last_status = None
-    last_raw = ''
     with tempfile.TemporaryDirectory(prefix='kinfer-serve-pkg-') as tmpdir:
-        for attempt in range(1, max_retries + 1):
+        for attempt in count(1):
             suffix = '' if attempt == 1 else f'-r{attempt}'
             title_suffix = '' if attempt == 1 else f' R{attempt}'
             slug = base_slug + suffix
@@ -312,48 +327,71 @@ def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
                 root, account=account, owner=owner, slug=slug, title=title, destination=dest,
                 preset=preset, context=context, served_model_name=served_model_name,
                 api_key=session_key, max_hours=max_hours, qsa_top_blocks=qsa_top_blocks,
-                kernel_sources=kernel_sources, build_sm75_fork=build_sm75_fork,
+                kernel_sources=kernel_sources, build_sm75_fork=build_sm75_fork, use_dataset=use_dataset,
             )
             if progress_cb:
-                progress_cb(f'Pushing {handle} on account {account} ({owner}), attempt {attempt}/{max_retries}...')
-            push_res = call_kaggle(
-                account, ['kernels', 'push', '-p', str(dest), '--accelerator', 'NvidiaTeslaT4'],
-                timeout=120,
-            )
-            if push_res.returncode != 0:
-                raise RuntimeError(f'Kaggle push failed for {handle}:\n{(push_res.stdout + push_res.stderr)[-1200:]}')
-            deadline = time.monotonic() + queue_wait_seconds
-            while time.monotonic() < deadline:
-                time.sleep(10)
-                st = get_status({'account': account, 'owner': owner, 'slug': slug})
-                last_status = st['status']
-                last_raw = st['raw']
-                if last_status and 'RUNNING' in last_status.upper():
-                    running_handle = handle
-                    running_slug = slug
+                limit = f'/{max_retries}' if max_retries else ''
+                progress_cb(f'Pushing {handle} on account {account} ({owner}), attempt {attempt}{limit}...')
+            delay = 60
+            while True:
+                push_res = call_kaggle(
+                    account, ['kernels', 'push', '-p', str(dest), '--accelerator', 'NvidiaTeslaT4'],
+                    timeout=120,
+                )
+                if push_res.returncode == 0:
                     break
-                if last_status and any(x in last_status.upper() for x in ('COMPLETE', 'ERROR', 'CANCEL')):
-                    raise RuntimeError(f'Serving kernel {handle} stopped with {last_status}: {last_raw}')
+                error = push_res.stdout + push_res.stderr
+                if '429 Client Error' not in error:
+                    raise RuntimeError(f'Kaggle push failed for {handle}:\n{error[-1200:]}')
+                if progress_cb:
+                    progress_cb(f'Kaggle rate limited the push. Retrying in {delay}s...')
+                time.sleep(delay)
+                delay = min(300, delay * 2)
+            if use_dataset and 'not valid dataset sources' in (push_res.stdout + push_res.stderr).lower():
+                use_dataset = False
+                if progress_cb:
+                    progress_cb('Kaggle omitted the dataset. Downloading the model on this worker.')
+            job = {'account': account, 'owner': owner, 'slug': slug}
+            deadline = time.monotonic() + queue_wait_seconds
+            try:
+                while True:
+                    time.sleep(min(3, max(0, deadline - time.monotonic())))
+                    st = get_status(job)
+                    status = (st['status'] or '').split('.')[-1].upper()
+                    if status == 'RUNNING':
+                        running_handle, running_slug = handle, slug
+                        break
+                    if status in ('COMPLETE', 'ERROR', 'CANCELLED', 'CANCELED'):
+                        raise RuntimeError(f"Serving kernel {handle} stopped: {st['raw']}")
+                    if time.monotonic() >= deadline:
+                        if status != 'QUEUED':
+                            raise RuntimeError(f"Could not confirm {handle} is queued: {st['raw']}")
+                        break
+            except KeyboardInterrupt:
+                if (get_status(job)['status'] or '').split('.')[-1].upper() == 'QUEUED':
+                    _delete_queued(account, handle)
+                raise
             if running_handle:
                 break
-            if attempt < max_retries and last_status and 'QUEUED' in last_status.upper():
-                if progress_cb:
-                    progress_cb(f'{handle} stayed QUEUED; deleting and retrying...')
-                call_kaggle(account, ['kernels', 'delete', handle, '--yes'], timeout=60)
-                time.sleep(5)
-    if not running_handle:
-        raise TimeoutError(f'Serving kernel remained {last_status} after {max_retries} attempts: {last_raw}')
+            _delete_queued(account, handle)
+            if max_retries and attempt >= max_retries:
+                raise TimeoutError(f'{handle} remained queued after {attempt} attempts')
+            if progress_cb:
+                progress_cb(f'{handle} stayed QUEUED. Deleted it and retrying...')
 
     session = {
         'account': account,
         'owner': owner,
         'slug': running_slug,
+        'attempts': attempt,
+        'running_s': round(time.monotonic() - started, 3),
         'handle': running_handle,
         'preset': preset,
         'context': context,
         'model': served_model_name,
         'qsa_top_blocks': qsa_top_blocks,
         'kernel_sources': kernel_sources,
+        'dataset': protocol['serve_dataset'] if use_dataset else None,
         'api_key': session_key,
         'started_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'url': None,
@@ -362,7 +400,7 @@ def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
     }
     session_path = _save_session(session, root)
     if progress_cb:
-        progress_cb(f'{running_handle} is RUNNING. Waiting for model load and HTTPS tunnel (typically 3 to 6 min)...')
+        progress_cb(f'{running_handle} is RUNNING. Waiting for model load and HTTPS tunnel...')
 
     if not wait_ready:
         session['session_file'] = str(session_path)
@@ -371,19 +409,26 @@ def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
     deadline = time.monotonic() + ready_timeout_seconds
     tunnel_evt = None
     runtime_mode = None
+    next_status = time.monotonic() + 20
     while time.monotonic() < deadline:
-        st = get_status({'account': account, 'owner': owner, 'slug': running_slug})
-        if st['status'] and any(x in st['status'].upper() for x in ('COMPLETE', 'ERROR', 'CANCEL')):
-            log_res = call_kaggle(account, ['kernels', 'logs', running_handle], timeout=30)
-            raise RuntimeError(f"Serving kernel {running_handle} exited ({st['status']}):\n{(log_res.stdout + log_res.stderr)[-2500:]}")
-        log_res = call_kaggle(account, ['kernels', 'logs', '--follow', running_handle], timeout=18)
+        poll_start = time.monotonic()
+        log_res = call_kaggle(account, ['kernels', 'logs', '--follow', running_handle], timeout=4)
         tunnel_evt, runtime_mode = parse_tunnel_ready(log_res.stdout + '\n' + log_res.stderr)
         if tunnel_evt:
             break
-        time.sleep(10)
+        # Some Kaggle CLI versions exit immediately when the log stream is not ready.
+        time.sleep(max(0, 4 - (time.monotonic() - poll_start)))
+        if time.monotonic() < next_status:
+            continue
+        next_status = time.monotonic() + 20
+        st = get_status(job)
+        if st['status'] and any(x in st['status'].upper() for x in ('COMPLETE', 'ERROR', 'CANCEL')):
+            log_res = call_kaggle(account, ['kernels', 'logs', running_handle], timeout=30)
+            raise RuntimeError(f"Serving kernel {running_handle} exited ({st['status']}):\n{(log_res.stdout + log_res.stderr)[-2500:]}")
     if not tunnel_evt:
         raise TimeoutError(f'Timed out after {ready_timeout_seconds}s waiting for tunnel_ready on {running_handle}')
 
+    session['tunnel_s'] = round(time.monotonic() - started, 3)
     session['url'] = tunnel_evt['url']
     session['base_url'] = tunnel_evt['base_url']
     session['runtime'] = runtime_mode or ('sm75_fork' if kernel_sources else 'prebuilt')
@@ -397,7 +442,7 @@ def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
             try:
                 session['smoke'] = smoke_endpoint(
                     session['url'], api_key=session_key, model=served_model_name,
-                    run_vision=run_vision_smoke,
+                    run_vision=run_vision_smoke, launch_start=started,
                 )
                 smoke_err = None
                 break
@@ -462,8 +507,8 @@ def main():
     ])
     p.add_argument('--job', default='all')
     p.add_argument('--root', type=Path, default=None)
-    p.add_argument('--queue-wait', type=int, default=75)
-    p.add_argument('--max-retries', type=int, default=6)
+    p.add_argument('--queue-wait', type=int)
+    p.add_argument('--max-retries', type=int, help='Serve attempts (0 retries indefinitely)')
     p.add_argument('--start-attempt', type=int, default=1)
     p.add_argument('--preset', choices=['quality', 'fast'], default='fast')
     p.add_argument('--account', default='auto', help='Kaggle account number or auto (highest GPU quota)')
@@ -472,6 +517,7 @@ def main():
     p.add_argument('--api-key', help='Explicit bearer/x-api-key (default: generated per session)')
     p.add_argument('--max-hours', type=float, default=8.5)
     p.add_argument('--qsa-top-blocks', type=int, help='SM75 fork QSA top blocks (e.g. 256 or 512)')
+    p.add_argument('--no-dataset', action='store_true', help='Download original model files and prepare them at startup')
     p.add_argument('--no-sm75-fork', action='store_true', help='Skip mounted SM75 fork export')
     p.add_argument('--build-sm75-fork', action='store_true', help='Build SM75 fork from source inside the kernel')
     p.add_argument('--no-wait', action='store_true', help='Return as soon as the Kaggle kernel is RUNNING')
@@ -488,8 +534,9 @@ def main():
             args.root, preset=args.preset, account=args.account, context=args.context,
             served_model_name=args.served_model_name, api_key=args.api_key,
             max_hours=args.max_hours, qsa_top_blocks=args.qsa_top_blocks,
-            use_sm75_fork=not args.no_sm75_fork, build_sm75_fork=args.build_sm75_fork,
-            queue_wait_seconds=args.queue_wait, max_retries=args.max_retries,
+            use_dataset=not args.no_dataset, use_sm75_fork=not args.no_sm75_fork, build_sm75_fork=args.build_sm75_fork,
+            queue_wait_seconds=SERVE_QUEUE_WAIT if args.queue_wait is None else args.queue_wait,
+            max_retries=args.max_retries or 0,
             wait_ready=not args.no_wait, ready_timeout_seconds=args.ready_timeout,
             run_smoke=not args.no_smoke, run_vision_smoke=args.vision,
         )
@@ -542,7 +589,7 @@ def main():
             print(json.dumps({'job': name, 'account': job['account'], **st}))
         elif args.action == 'launch':
             print(json.dumps(push_and_wait_running(
-                args.root, name, args.queue_wait, args.max_retries, args.start_attempt
+                args.root, name, args.queue_wait or 75, 6 if args.max_retries is None else args.max_retries, args.start_attempt
             ), indent=2))
         elif args.action == 'logs':
             res = call_kaggle(job['account'], ['kernels', 'logs', '--follow', handle], timeout=20)

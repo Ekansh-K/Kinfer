@@ -1,4 +1,5 @@
 """NInfer v3 (Qwen4ExpForCausalLM) SM75 builder and managed dual-T4 multimodal server."""
+from .. import __version__
 import os
 from pathlib import Path
 import shutil
@@ -24,7 +25,7 @@ def _try_prebuilt_archive(prebuilt, source_meta, mode_label, install_subdir, scr
         if not archive.exists() or sha256_file(archive) != prebuilt['sha256']:
             event('prebuilt_download_start', engine='ninfer', mode=mode_label, tag=prebuilt['tag'])
             part = archive.with_suffix('.part')
-            req = urllib.request.Request(prebuilt['url'], headers={'User-Agent': 'kinfer/2.1'})
+            req = urllib.request.Request(prebuilt['url'], headers={'User-Agent': f'kinfer/{__version__}'})
             with urllib.request.urlopen(req, timeout=600) as resp, part.open('wb') as dst:
                 shutil.copyfileobj(resp, dst, length=8 * 1024 * 1024)
             digest = sha256_file(part)
@@ -109,7 +110,7 @@ def build_ninfer(protocol, scratch, output, export=False, patch_file=None, sourc
         imported = import_runtime_archive(
             'ninfer', 'ninfer-runtime-artifact.json', 'ninfer-runtime.tar.gz',
             'runtime-ninfer/build/apps/ninfer-serve', spec, scratch, output,
-            accepted_revisions=accepted,
+            accepted_revisions=accepted, dataset=protocol.get('serve_dataset'),
         )
         if imported is not None:
             return imported

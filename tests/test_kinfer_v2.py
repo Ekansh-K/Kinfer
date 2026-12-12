@@ -232,6 +232,12 @@ def test_import_runtime_archive_prefers_sm75_fork(tmp_path):
         accepted_revisions=[fork_rev, spec['revision']],
     )
     assert imported is not None and imported.is_file()
+    with pytest.raises(RuntimeError, match='pinned SM75'):
+        import_runtime_archive(
+            'ninfer', 'ninfer-runtime-artifact.json', 'ninfer-runtime.tar.gz',
+            'runtime-ninfer/build/apps/ninfer-serve', spec, tmp_path / 'scratch', tmp_path / 'out',
+            inputs=tmp_path / 'input', accepted_revisions=[fork_rev], dataset='owner/sm75-fork/1',
+        )
 
 
 def test_kaggle_multi_account_store_and_bench_formatter(tmp_path, monkeypatch):
@@ -284,7 +290,7 @@ def test_intro_banner_emblem_and_shine():
     render_intro_banner(stream=buf, animate=False, compact=False)
     out = buf.getvalue()
     assert '██  ██  ██  ██  ██  ██████  ██████  █████' in out
-    assert 'v0.1.0' in out and 'Dual-T4 on Kaggle' not in out
+    assert 'v0.1.5' in out and 'Dual-T4 on Kaggle' not in out
 
     lit = _render_frame(WORDMARK_LINES, ray_pos=4.0, use_color=True)
     assert any('\x1b[1m' in line and '\x1b[38;2;' in line for line in lit)
@@ -417,3 +423,312 @@ def test_default_model_name_and_custom_client_snippets():
     assert '$env:OPENAI_BASE_URL="https://demo.trycloudflare.com/v1"' in det['powershell']
     assert '$env:OPENAI_API_KEY="sk-kinfer-demo"' in det['powershell']
     assert '$env:OPENAI_MODEL="kinfer-Qwen4-35B"' in det['powershell']
+
+
+@pytest.mark.parametrize('preset', ['fast', 'quality'])
+def test_dataset_kernel_uses_mounted_files(tmp_path, preset):
+    from kinfer.package import package_serve
+    from kinfer.serve import mounted_bundle
+
+    _, spec, _, protocol = resolve(ROOT, preset=preset)
+    dataset = protocol['serve_dataset']
+    pkg = tmp_path / 'kernel'
+    args = (ROOT, '1', 'owner', 'serve-test', 'Serve Test', pkg)
+    meta = package_serve(*args, preset=preset)
+    script = (pkg / 'serve_kernel.py').read_text(encoding='utf-8')
+    compile(script, 'serve_kernel.py', 'exec')
+    assert meta['dataset_sources'] == [dataset] and not meta['kernel_sources']
+    assert '--dataset' in script and "'pip'" not in script
+    attach = preset == 'quality'
+    owner, slug, _ = dataset.split('/')
+    root = tmp_path / 'datasets' / owner / slug if attach else tmp_path / slug
+    root.mkdir(parents=True)
+    model = spec['attached_model'] if attach else spec['model']
+    for pin in (model, spec['engram']):
+        (root / pin['file']).write_bytes(b'test')
+        pin['size'] = 4
+    bundle = mounted_bundle(spec, dataset, attach, tmp_path)
+    assert bundle['model'] == root / model['file']
+    assert bundle['engram'] == root / spec['engram']['file']
+    bundle['engram'].write_bytes(b'')
+    with pytest.raises(RuntimeError, match='truncated'):
+        mounted_bundle(spec, dataset, attach, tmp_path)
+    assert not package_serve(*args, preset=preset, use_dataset=False)['dataset_sources']
+    script = (pkg / 'serve_kernel.py').read_text(encoding='utf-8')
+    compile(script, 'serve_kernel.py', 'exec')
+    assert "'pip'" not in script and '--dataset' not in script
+    assert 'main(kaggle=True)' in script
+
+
+@pytest.fixture
+def queued_launch(monkeypatch, tmp_path):
+    from kinfer import control
+    from types import SimpleNamespace
+
+    now = [0]
+    calls = []
+    statuses = []
+    def command(account, args, timeout):
+        calls.append(args[1])
+        return SimpleNamespace(returncode=0, stdout='', stderr='')
+
+    def status(job):
+        value = statuses.pop(0)
+        if value == 'interrupt':
+            raise KeyboardInterrupt()
+        return {'status': value, 'raw': str(value), 'returncode': 0}
+
+    monkeypatch.setattr(control, 'time', SimpleNamespace(
+        monotonic=lambda: now[0], sleep=lambda n: now.__setitem__(0, now[0] + n),
+        strftime=lambda *a: 'mock', gmtime=lambda: None))
+    monkeypatch.setattr(control, 'ensure_kaggle_cli', lambda **kw: None)
+    monkeypatch.setattr(control, 'resolve_account_owner', lambda account: 'test')
+    monkeypatch.setattr(control, 'call_kaggle', command)
+    monkeypatch.setattr(control, 'get_status', status)
+    monkeypatch.setattr(control, '_default_session_file', lambda: tmp_path / 'session.json')
+    monkeypatch.setattr(control, 'package_serve', lambda *a, **kw: None)
+    return control, calls, statuses
+
+
+def test_default_queue_window_rechecks_at_deadline(queued_launch):
+    control, calls, statuses = queued_launch
+    statuses.extend(['QUEUED'] * 7 + ['RUNNING'])
+    session = control.launch_kaggle_serve(account='1', wait_ready=False)
+    assert calls == ['push', 'delete', 'push']
+    assert session['running_s'] == 20 and session['attempts'] == 2
+
+
+def test_retry_until_running(queued_launch):
+    control, calls, statuses = queued_launch
+    statuses.extend(['KernelWorkerStatus.QUEUED'] * 10 + ['KernelWorkerStatus.RUNNING'])
+    session = control.launch_kaggle_serve(account='1', queue_wait_seconds=1, wait_ready=False)
+    assert calls == ['push', 'delete'] * 10 + ['push']
+    assert session['attempts'] == 11 and session['slug'].endswith('-r11')
+    assert session['dataset'] and session['kernel_sources'] == []
+
+
+@pytest.mark.parametrize('status', [None, 'ERROR', 'COMPLETE', 'CANCELLED'])
+def test_never_delete_unknown_or_terminal_job(queued_launch, status):
+    control, calls, statuses = queued_launch
+    statuses.append(status)
+    with pytest.raises(RuntimeError):
+        control.launch_kaggle_serve(account='1', queue_wait_seconds=1)
+    assert calls == ['push']
+
+
+def test_retry_limit_and_cancel(queued_launch):
+    control, calls, statuses = queued_launch
+    statuses.extend(['QUEUED', 'interrupt', 'QUEUED', 'interrupt', 'RUNNING'])
+    with pytest.raises(TimeoutError):
+        control.launch_kaggle_serve(account='1', queue_wait_seconds=1, max_retries=1)
+    with pytest.raises(KeyboardInterrupt):
+        control.launch_kaggle_serve(account='1')
+    with pytest.raises(KeyboardInterrupt):
+        control.launch_kaggle_serve(account='1')
+    assert calls == ['push', 'delete', 'push', 'delete', 'push']
+
+
+def test_delete_failure_aborts_retry(queued_launch, monkeypatch):
+    control, calls, statuses = queued_launch
+    statuses.append('QUEUED')
+    run = control.call_kaggle
+
+    def fail_delete(account, args, timeout):
+        result = run(account, args, timeout)
+        if args[1] == 'delete':
+            result.returncode = 1
+        return result
+
+    monkeypatch.setattr(control, 'call_kaggle', fail_delete)
+    with pytest.raises(RuntimeError, match='delete queued kernel'):
+        control.launch_kaggle_serve(account='1', queue_wait_seconds=1)
+    assert calls == ['push', 'delete']
+
+
+def test_skip_auth_for_polls(monkeypatch):
+    from kinfer import kaggle_auth
+    from types import SimpleNamespace
+
+    calls = []
+    def popen(args, **kwargs):
+        calls.append(args)
+        assert kwargs['env']['KAGGLE_API_TOKEN'] == 'test'
+        return SimpleNamespace(args=args, returncode=0, communicate=lambda timeout: ('ok', ''))
+
+    monkeypatch.setattr(kaggle_auth, 'load_accounts', lambda: {'1': {'token': 'test'}})
+    monkeypatch.setattr(kaggle_auth, 'ensure_kaggle_cli', lambda **kw: 'kaggle')
+    monkeypatch.setattr(kaggle_auth.subprocess, 'Popen', popen)
+    for action in ('status', 'output', 'logs'):
+        kaggle_auth.run_kaggle(1, ['kernels', action, 'owner/test'])
+    assert [args[2] for args in calls] == ['status', 'output', 'logs']
+
+
+def test_cloudflare_retry_after_rate_limit(monkeypatch, tmp_path):
+    from kinfer import tunnel
+
+    instance = tunnel.CloudflareTunnel('http://localhost', tmp_path, tmp_path)
+    delays = []
+    def connect():
+        if len(delays) < 2:
+            raise RuntimeError('quick tunnel provisioning failed with status 429')
+
+    monkeypatch.setattr(instance, '_connect_once', connect)
+    monkeypatch.setattr(tunnel.time, 'sleep', delays.append)
+    instance.connect()
+    assert delays == [10, 20]
+
+
+def test_startup_stream_timing_includes_queue_and_ignores_empty_deltas(monkeypatch):
+    from kinfer import control
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    ticks = iter([10, 11, 12, 13, 15])
+    monkeypatch.setattr(control, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    monkeypatch.setattr(control, 'request_json', lambda *a, **kw: {'status': 'ok'})
+    stream = BytesIO(b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n'
+                     b'data: {"choices":[{"delta":{"content":"READY"}}]}\ndata: [DONE]\n')
+    monkeypatch.setattr(control.urllib.request, 'urlopen', lambda *a, **kw: stream)
+    result = control.smoke_endpoint('https://example.test', launch_start=2)
+    assert result['launch_to_first_token_s'] == 11
+    assert result['ttft_s'] == 1 and result['reply_preview'] == 'READY'
+
+
+def test_dataset_startup_and_cleanup(monkeypatch, tmp_path):
+    import sys
+    import threading
+    from kinfer import serve
+
+    tunnel_started = threading.Event()
+    events = []
+    class Server:
+        base = 'http://127.0.0.1:8080'
+        on_started = None
+
+        def __enter__(self):
+            if self.on_started:
+                self.on_started('http://127.0.0.1:12345')
+            assert tunnel_started.wait(3)
+            events.append('loaded')
+            return self
+
+        def __exit__(self, *_):
+            events.append('stopped')
+
+    class Tunnel:
+        def __init__(self, *args):
+            self.target_url = args[0]
+
+        def connect(self):
+            assert self.target_url.endswith((':12345', ':8080'))
+            tunnel_started.set()
+
+        def verify(self):
+            events.append('verified')
+            raise RuntimeError('test shutdown')
+
+        def close(self):
+            events.append('closed')
+
+    monkeypatch.setattr(sys, 'argv', ['kinfer', '--dataset', '--tunnel', '--preset', 'quality',
+                                     '--binary', 'fake', '--output', str(tmp_path)])
+    monkeypatch.setattr(serve, 'environment', lambda *a, **kw: None)
+    monkeypatch.setattr(serve, 'CloudflareTunnel', Tunnel)
+    monkeypatch.setattr(serve, 'create_server', lambda *a: Server())
+    monkeypatch.setattr(serve, 'mounted_bundle', lambda spec, dataset, attach: {
+        'model': spec['attached_model']['sha256'], 'engram': spec['engram']['sha256']})
+    roots = read_json(config_path('protocol.json')).get('chunk_sha256_8mib', {})
+    monkeypatch.setattr(serve, '_mounted_sha256', lambda path, workers: roots[path])
+    monkeypatch.setattr(serve, 'sha256_file', lambda path: path)
+    monkeypatch.setattr(serve, 'download_model_bundle', lambda *a: pytest.fail('unexpected download'))
+    monkeypatch.setattr(serve, 'attach_dflash2_q8_0', lambda *a: pytest.fail('unexpected rewrite'))
+    with pytest.raises(RuntimeError, match='test shutdown'):
+        serve.main(kaggle=True)
+    assert events == ['loaded', 'verified', 'stopped', 'closed']
+    events.clear()
+    monkeypatch.setattr(serve, '_mounted_sha256', lambda *args: 'bad')
+    monkeypatch.setattr(serve, 'sha256_file', lambda path: 'bad')
+    sys.argv.extend(['--port', '0'])
+    with pytest.raises(RuntimeError, match='SHA-256 mismatch'):
+        serve.main()
+    assert events == ['loaded', 'stopped', 'closed']
+
+
+def test_mounted_hash_covers_partial_final_chunk(tmp_path):
+    import hashlib
+    from kinfer.serve import _mounted_sha256, _verify_bundle
+
+    path = tmp_path / 'mounted.ninfer'
+    path.write_bytes(bytes(range(251)) * 97)
+    data = path.read_bytes()
+    hashes = [hashlib.sha256(data[i:i+1031]).digest() for i in range(0, len(data), 1031)]
+    assert _mounted_sha256(path, workers=4, chunk=1031) == hashlib.sha256(b''.join(hashes)).hexdigest()
+    pin = {'file': path.name, 'sha256': hashlib.sha256(data).hexdigest()}
+    roots = {pin['sha256']: hashlib.sha256(bytes.fromhex(pin['sha256'])).hexdigest()}
+    bundle = {'model': path, 'engram': path}
+    _verify_bundle(bundle, pin, pin, roots)
+    path.write_bytes(data[::-1])
+    with pytest.raises(RuntimeError, match='SHA-256 mismatch'):
+        _verify_bundle(bundle, pin, pin, roots)
+
+
+def test_rate_limited_push_reuses_same_package(queued_launch, monkeypatch):
+    control, calls, statuses = queued_launch
+    statuses.append('RUNNING')
+    run = control.call_kaggle
+    paths = []
+
+    def throttled(account, args, timeout):
+        paths.append(args[3])
+        result = run(account, args, timeout)
+        if len(paths) < 3:
+            result.returncode = 1
+            result.stderr = '429 Client Error: Too Many Requests'
+        return result
+
+    monkeypatch.setattr(control, 'call_kaggle', throttled)
+    session = control.launch_kaggle_serve(account='1', wait_ready=False)
+    assert session['attempts'] == 1 and session['running_s'] == 183
+    assert len(set(paths)) == 1 and calls == ['push'] * 3
+
+
+def test_mounted_model_buffering(tmp_path, monkeypatch):
+    import os
+    import shutil
+    import subprocess
+    import sys
+    from kinfer.serve import _buffer_mounted_model
+
+    if sys.platform != 'linux' or not shutil.which('cc'):
+        pytest.skip('Only the Kaggle Linux worker builds the model reader')
+    profile = {'env': {'NINFER_QSA_TOP_BLOCKS': '256'}}
+    model = tmp_path / 'model.ninfer'
+    model.write_bytes(bytes(range(251)) * 53000)
+    other = tmp_path / 'other.ninfer'
+    other.touch()
+    _buffer_mounted_model(profile, model, tmp_path)
+    assert profile['env']['NINFER_QSA_TOP_BLOCKS'] == '256'
+    assert profile['env']['KINFER_MOUNTED_MODEL'] == str(model)
+    marker = tmp_path / 'engram.start'
+    profile['env'].update(KINFER_MOUNTED_ENGRAM=str(other), KINFER_ENGRAM_START=str(marker))
+    subprocess.run([sys.executable, '-c', """
+import fcntl, os, sys
+with open(sys.argv[1], 'rb') as model:
+    os.posix_fadvise(model.fileno(), 0, 0, os.POSIX_FADV_RANDOM)
+    assert not os.path.exists(os.environ['KINFER_ENGRAM_START'])
+with open(sys.argv[2], 'rb') as table:
+    os.posix_fadvise(table.fileno(), 0, 0, os.POSIX_FADV_RANDOM)
+    assert os.path.exists(os.environ['KINFER_ENGRAM_START'])
+for path, direct in zip(sys.argv[1:], (False, True)):
+    fd = os.open(path, os.O_DIRECT | os.O_RDONLY)
+    assert bool(fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_DIRECT) == direct
+    os.close(fd)
+with open(sys.argv[1], 'rb') as model:
+    data = model.read()
+    assert os.pread(model.fileno(), len(data), 0) == data
+    assert os.pread(model.fileno(), len(data), 23) == data[23:]
+""", str(model), str(other)], env={**os.environ, **profile['env']}, check=True)
+    monkeypatch.setenv('PATH', '')
+    fallback = {}
+    _buffer_mounted_model(fallback, model, tmp_path)
+    assert not fallback

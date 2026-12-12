@@ -4,6 +4,12 @@
   "context_tokens": 65536,
   "stretch_contexts": [131072, 262144],
   "vision_required": true,
+  "serve_dataset": "ekanshkhullar/kinfer-qwen4-35b-a3b-sm75-v1/1",
+  "chunk_sha256_8mib": {
+    "3e80ff27db61a06ada8e8357b68be81318159396b86e38254c9fa235d56c7c24": "730f1825fb2724c4a8a89cae586c6f5f374bc1e20792140aae979062cf3d0810",
+    "dcb708bdcd8c63cf4d2d972d6065818518326ea2d96d663be535c4b940584fa1": "1fde010bcd26004d3385bf29b66199c70a7f1fdd815e85098266e1441a665c03",
+    "6e756c629d73494d9479c73cb8c4782b151057a4db088b55f1c2422a825e2f8e": "9799fc714d68281b2af7883d13f39235721415223fc7892b1324b9f785d88c46"
+  },
   "runtime_pins": {
     "ninfer": {
       "repo": "iamwavecut/ninfer-all",

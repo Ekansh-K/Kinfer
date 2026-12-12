@@ -17,6 +17,7 @@ from .clients import (
 )
 from .common import DEFAULT_SERVED_MODEL_NAME
 from .control import (
+    SERVE_QUEUE_WAIT,
     launch_kaggle_serve,
     load_session,
     serve_status_info,
@@ -146,6 +147,8 @@ def _print_serve_summary(session):
         ]
     sm = session.get('smoke')
     if sm:
+        if sm.get('launch_to_first_token_s') is not None:
+            rows.append(('Start to first token', f"{sm['launch_to_first_token_s']:.1f}s across {session['attempts']} attempt(s)"))
         ok = sm.get('health', {}).get('status') == 'ok' and sm.get('auth_enforced') and sm.get('stream_ok')
         rows.append(('Smoke', f"health {sm.get('health', {}).get('status')} · auth {sm.get('auth_enforced')} · "
                               f"stream {sm.get('stream_ok')} · TTFT {sm.get('ttft_s')}s", ui.OK if ok else ui.WARN))
@@ -238,7 +241,7 @@ def _start_server_flow():
     account = 'auto' if a_idx == 0 else infos[a_idx - 1]['account']
 
     session = launch_kaggle_serve(
-        preset=preset, account=account, context=ctx_opts[c_idx],
+        preset=preset, account=account, account_infos=infos, context=ctx_opts[c_idx],
         qsa_top_blocks=PRESETS[preset]['qsa_top_blocks'],
         run_smoke=True, run_vision_smoke=False, progress_cb=ui.step,
     )
@@ -489,14 +492,16 @@ def main(argv=None):
     p_serve.add_argument('--api-key', help='Custom bearer/x-api-key (default: generated per session)')
     p_serve.add_argument('--max-hours', type=float, default=8.5)
     p_serve.add_argument('--qsa-top-blocks', type=int, help='SM75 fork QSA top blocks (e.g. 256 or 512)')
+    p_serve.add_argument('--no-dataset', action='store_true', help='Download original model files and prepare them at startup')
     p_serve.add_argument('--no-sm75-fork', action='store_true')
     p_serve.add_argument('--build-sm75-fork', action='store_true')
     p_serve.add_argument('--no-wait', action='store_true')
     p_serve.add_argument('--no-smoke', action='store_true')
     p_serve.add_argument('--vision', action='store_true', help='Include multimodal vision check in startup smoke')
     p_serve.add_argument('--ready-timeout', type=int, default=900)
-    p_serve.add_argument('--queue-wait', type=int, default=75)
-    p_serve.add_argument('--max-retries', type=int, default=8)
+    p_serve.add_argument('--queue-wait', type=int, default=SERVE_QUEUE_WAIT,
+                         help='Seconds to wait after a successful push before retrying a queued kernel (default: %(default)s)')
+    p_serve.add_argument('--max-retries', type=int, default=0, help='Maximum attempts (0 retries queued kernels until running)')
     p_serve.add_argument('--json', action='store_true', dest='as_json')
 
     p_status = sub.add_parser('status', help='Check active serving session and Kaggle GPU quotas')
@@ -558,7 +563,7 @@ def main(argv=None):
             preset=args.preset, account=args.account, context=args.context,
             served_model_name=args.served_model_name, api_key=args.api_key,
             max_hours=args.max_hours, qsa_top_blocks=args.qsa_top_blocks,
-            use_sm75_fork=not args.no_sm75_fork, build_sm75_fork=args.build_sm75_fork,
+            use_dataset=not args.no_dataset, use_sm75_fork=not args.no_sm75_fork, build_sm75_fork=args.build_sm75_fork,
             queue_wait_seconds=args.queue_wait, max_retries=args.max_retries,
             wait_ready=not args.no_wait, ready_timeout_seconds=args.ready_timeout,
             run_smoke=not args.no_smoke, run_vision_smoke=args.vision,

@@ -1,4 +1,5 @@
 """Quick live Code + Prose TPS benchmark against a running Kinfer OpenAI-compatible server."""
+from . import __version__
 import json
 import time
 import urllib.request
@@ -26,7 +27,7 @@ def _run_stream_prompt(base_url, api_key, model, prompt, max_tokens=256, timeout
     base = base_url.rstrip('/')
     if base.endswith('/v1'):
         base = base[:-3]
-    headers = {'Content-Type': 'application/json', 'User-Agent': 'kinfer/2.1'}
+    headers = {'Content-Type': 'application/json', 'User-Agent': f'kinfer/{__version__}'}
     if api_key:
         headers['Authorization'] = f'Bearer {api_key}'
     body = {

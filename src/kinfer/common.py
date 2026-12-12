@@ -1,4 +1,5 @@
 """Shared I/O, hashing, process execution, HTTP helpers, and Kinfer v2 invariants."""
+from . import __version__
 from contextlib import contextmanager
 import faulthandler
 import hashlib
@@ -181,7 +182,7 @@ def redact_args(args):
 
 def request_json(url, body=None, timeout=1800, headers=None):
     payload = None if body is None else json.dumps(body).encode()
-    req_headers = {'User-Agent': 'kinfer/2.1'}
+    req_headers = {'User-Agent': f'kinfer/{__version__}'}
     if payload is not None:
         req_headers['Content-Type'] = 'application/json'
     if headers:

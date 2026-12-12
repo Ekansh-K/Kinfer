@@ -1,10 +1,16 @@
 """Serve multimodal Qwen4-35B-A3B on Kaggle dual T4 GPUs via NInfer v3 presets."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import hashlib
 import json
 import os
 from pathlib import Path
 import secrets
 import signal
+import tempfile
+import subprocess
+import sys
 import threading
 import time
 
@@ -16,6 +22,7 @@ from .common import (
     event,
     read_json,
     redact_args,
+    sha256_file,
     write_json,
 )
 from .engines import attach_dflash2_q8_0, build_engine, create_server, download_model_bundle, environment
@@ -132,7 +139,73 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
     return spec['engine'], spec, profile, protocol
 
 
-def main():
+def mounted_bundle(spec, dataset, attach, inputs=Path('/kaggle/input')):
+    """Resolve only the requested dataset under legacy and owner-qualified Kaggle mounts."""
+    owner, slug = dataset.split('/')[:2]
+    root = inputs / 'datasets' / owner / slug
+    if not root.is_dir():
+        root = inputs / slug
+    if not root.is_dir():
+        return None
+    model = spec['attached_model'] if attach else spec['model']
+    bundle = {'mmproj': None}
+    for role, pin in [('model', model), ('engram', spec['engram'])]:
+        path = root / pin['file']
+        if not path.is_file() or path.stat().st_size != pin['size']:
+            raise RuntimeError(f'Missing or truncated dataset asset {path}. Retry with --no-dataset.')
+        bundle[role] = path
+    event('dataset_mounted', dataset=dataset, model=model['file'])
+    return bundle
+
+
+def _buffer_mounted_model(profile, model, directory):
+    """Reuse the verifier's page cache for NInfer's otherwise direct model reads."""
+    source = Path(__file__).with_name('engines') / 'mounted_model.c'
+    library = Path(directory) / 'mounted_model.so'
+    try:
+        subprocess.run(['cc', '-O2', '-fopenmp', '-shared', '-fPIC', '-o', str(library), str(source)],
+                       check=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        event('model_buffering_unavailable')
+        return False
+    env = profile.setdefault('env', {})
+    preload = env.get('LD_PRELOAD', os.environ.get('LD_PRELOAD', ''))
+    env['LD_PRELOAD'] = f'{library} {preload}'.strip()
+    env['KINFER_MOUNTED_MODEL'] = str(model)
+    return True
+
+
+def _mounted_sha256(path, workers, chunk=8 << 20):
+    """SHA-256 of ordered binary chunk digests. Only digests wait for earlier reads."""
+    def read(offset):
+        with path.open('rb', buffering=0) as handle:
+            handle.seek(offset)
+            return hashlib.sha256(handle.read(chunk)).digest()
+
+    root = hashlib.sha256()
+    with ThreadPoolExecutor(max_workers=workers) as readers:
+        for digest in readers.map(read, range(0, path.stat().st_size, chunk)):
+            root.update(digest)
+    return root.hexdigest()
+
+
+def _verify_bundle(bundle, model, engram, roots, marker=None, cancel=None):
+    # Follow NInfer's load order to avoid evicting model pages with Engram.
+    for role, pin in (('model', model), ('engram', engram)):
+        if role == 'engram' and marker is not None:
+            deadline = time.monotonic() + 180
+            while not marker.exists() and time.monotonic() < deadline:
+                if cancel.wait(0.1):
+                    raise InterruptedError('Cancelled during dataset verification')
+        path = bundle[role]
+        root = roots.get(pin['sha256'])
+        digest = _mounted_sha256(path, 80) if root else sha256_file(path)
+        if digest != (root or pin['sha256']):
+            raise RuntimeError(f"SHA-256 mismatch for {pin['file']}")
+        event('weight_verified', file=pin['file'])
+
+
+def main(*, kaggle=False):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--preset', choices=sorted(PRESETS), default='quality',
                    help='quality (UD-Q4_K_M + DFlash2 d7, 85.0% quality) or fast (GSQ-RCO-IQ2_S + DFlash2 d7, 81.25% quality, up to 182 TPS at 64K)')
@@ -165,6 +238,7 @@ def main():
     p.add_argument('--scratch', type=Path, default=Path('/tmp/kinfer-serve'))
     p.add_argument('--output', type=Path, default=Path('/tmp/kinfer-serve-out'))
     p.add_argument('--binary', type=Path)
+    p.add_argument('--dataset', action='store_true', help='Use the mounted Kaggle serving dataset')
     p.add_argument('--dry-run', action='store_true')
     args = p.parse_args()
 
@@ -203,65 +277,125 @@ def main():
             'engram': args.scratch / 'models' / spec['engram']['file'],
             'mmproj': None,
         }
+        if args.dataset:
+            owner, slug = protocol['serve_dataset'].split('/')[:2]
+            mount = Path('/kaggle/input/datasets') / owner / slug
+            model = spec['attached_model'] if needs_dflash2_attach else spec['model']
+            dummy_bundle['model'] = mount / model['file']
+            dummy_bundle['engram'] = mount / spec['engram']['file']
+            if not args.binary and not args.build_sm75_fork:
+                binary = args.scratch.resolve() / 'runtime-ninfer/build/apps/ninfer-serve'
         server = create_server(engine, binary, dummy_bundle, profile, protocol, args.output)
         safe_profile = {k: ('***' if k == 'api_key' and v else v) for k, v in profile.items()}
         print(json.dumps({
             'engine': engine, 'preset': args.preset, 'model': args.model or PRESETS[args.preset]['model'],
-            'attach_dflash2_q8_0': needs_dflash2_attach, 'tunnel': bool(args.tunnel),
+            'attach_dflash2_q8_0': needs_dflash2_attach and not args.dataset, 'tunnel': bool(args.tunnel),
             'build_sm75_fork': bool(args.build_sm75_fork),
             'profile': safe_profile, 'command': redact_args(server.args),
             'endpoint': server.base + '/v1/chat/completions',
         }, indent=2))
         return
 
-    environment(args.output, require_dual_t4=True)
-    if not args.binary:
-        binary = build_engine(
-            engine, protocol, args.scratch, args.output,
-            build_sm75_fork=bool(args.build_sm75_fork), root=args.root,
-        )
-    bundle = download_model_bundle(spec, args.scratch, args.output)
-    if needs_dflash2_attach:
-        attached = attach_dflash2_q8_0(
-            bundle['model'], spec['dflash2_source'],
-            protocol['runtime_pins']['ninfer'], args.scratch, args.output,
-        )
-        bundle = {**bundle, 'model': attached}
+    with ExitStack() as stack:
+        bundle = mounted_bundle(spec, protocol['serve_dataset'], needs_dflash2_attach) if args.dataset else None
+        mounted = bundle is not None
+        tunnel = None
+        connection = None
+        if args.tunnel or mounted:
+            pool = ThreadPoolExecutor(max_workers=2)
+            if args.tunnel:
+                tunnel = CloudflareTunnel(f'http://127.0.0.1:{args.port}', args.scratch, args.output)
+                stack.callback(tunnel.close)
+            stack.enter_context(pool)
+        if tunnel and kaggle and args.port and args.host == '127.0.0.1':
+            connection = pool.submit(tunnel.connect)
+        environment(args.output, require_dual_t4=True)
+        if not args.binary:
+            binary = build_engine(
+                engine, protocol, args.scratch, args.output,
+                build_sm75_fork=bool(args.build_sm75_fork), root=args.root,
+            )
+        if not mounted:
+            if args.dataset and not kaggle:
+                raise RuntimeError('Serving dataset is not mounted')
+            if kaggle:
+                # Kaggle can accept a push but omit an unavailable dataset source.
+                event('serve_download_fallback', missing_dataset=args.dataset)
+                packages = [f"huggingface_hub=={protocol['packages']['huggingface_hub']}"]
+                if needs_dflash2_attach:
+                    packages += ['safetensors', 'gguf']
+                subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
+                                *packages], check=True)
+            bundle = download_model_bundle(spec, args.scratch, args.output)
+        if needs_dflash2_attach and not mounted:
+            attached = attach_dflash2_q8_0(
+                bundle['model'], spec['dflash2_source'],
+                protocol['runtime_pins']['ninfer'], args.scratch, args.output,
+            )
+            bundle = {**bundle, 'model': attached}
 
-    safe_profile = {k: ('***' if k == 'api_key' and v else v) for k, v in profile.items()}
-    write_json(args.output / 'serving-manifest.json', {
-        'engine': engine, 'preset': args.preset, 'profile': safe_profile,
-        'tunnel': bool(args.tunnel), 'auth_required': bool(api_key),
-    })
-    stopped = threading.Event()
-    prev = {s: signal.signal(s, lambda *_: stopped.set()) for s in (signal.SIGINT, signal.SIGTERM)}
-    deadline = (time.monotonic() + args.max_hours * 3600.0) if args.max_hours > 0 else None
-    try:
-        with create_server(engine, binary, bundle, profile, protocol, args.output) as server:
+        safe_profile = {k: ('***' if k == 'api_key' and v else v) for k, v in profile.items()}
+        write_json(args.output / 'serving-manifest.json', {
+            'engine': engine, 'preset': args.preset, 'profile': safe_profile,
+            'tunnel': bool(args.tunnel), 'auth_required': bool(api_key),
+        })
+        stopped = threading.Event()
+        prev = {s: signal.signal(s, lambda *_: stopped.set()) for s in (signal.SIGINT, signal.SIGTERM)}
+        deadline = (time.monotonic() + args.max_hours * 3600.0) if args.max_hours > 0 else None
+        try:
+            marker = None
+            if mounted and kaggle and not args.binary:
+                cache = stack.enter_context(tempfile.TemporaryDirectory(prefix='kinfer-io-'))
+                if _buffer_mounted_model(profile, bundle['model'], cache):
+                    marker = Path(cache) / 'engram.start'
+                    env = profile['env']
+                    env['KINFER_MOUNTED_ENGRAM'] = str(bundle['engram'])
+                    env['KINFER_ENGRAM_START'] = str(marker)
+                    env.setdefault('CUDA_MODULE_LOADING', 'LAZY')
+                    env.setdefault('OMP_WAIT_POLICY', 'PASSIVE')
+                else:
+                    # Without the reader, NInfer opens the remote table in random
+                    # mode. Keep the previous local Engram path in that case.
+                    import shutil
+                    table = Path(cache) / bundle['engram'].name
+                    shutil.copyfile(bundle['engram'], table)
+                    bundle['engram'] = table
+            if mounted:
+                model = spec['attached_model'] if needs_dflash2_attach else spec['model']
+                check = pool.submit(_verify_bundle, bundle, model, spec['engram'],
+                                    protocol.get('chunk_sha256_8mib', {}), marker, stopped)
+                stack.callback(stopped.set)
+            server = create_server(engine, binary, bundle, profile, protocol, args.output)
+            if tunnel and connection is None:
+                def start_tunnel(base):
+                    nonlocal connection
+                    tunnel.target_url = base
+                    connection = pool.submit(tunnel.connect)
+
+                server.on_started = start_tunnel
+            stack.enter_context(server)
+            if mounted:
+                check.result()
             event('serving_ready', engine=engine, preset=args.preset,
                   model=profile['served_model_name'], context=args.context,
                   vision=not args.no_vision, auth_required=bool(api_key),
                   endpoint=server.base + '/v1/chat/completions')
             if generated_key:
                 event('generated_api_key_notice', note='Session API key generated; pass --api-key or KINFER_API_KEY to supply your own.')
-            tunnel = CloudflareTunnel(server.base, args.scratch, args.output) if args.tunnel else None
-            if tunnel is not None:
-                tunnel.__enter__()
-            try:
-                while not stopped.wait(2):
-                    if server.process.poll() is not None:
-                        raise RuntimeError('Inference server exited; inspect server log')
-                    if tunnel is not None:
-                        tunnel.ensure_alive()
-                    if deadline is not None and time.monotonic() >= deadline:
-                        event('max_hours_reached', max_hours=args.max_hours)
-                        break
-            finally:
+            if tunnel:
+                connection.result()
+                tunnel.verify()
+            while not stopped.wait(2):
+                if server.process.poll() is not None:
+                    raise RuntimeError('Inference server exited; inspect server log')
                 if tunnel is not None:
-                    tunnel.__exit__(None, None, None)
-    finally:
-        for s, handler in prev.items():
-            signal.signal(s, handler)
+                    tunnel.ensure_alive()
+                if deadline is not None and time.monotonic() >= deadline:
+                    event('max_hours_reached', max_hours=args.max_hours)
+                    break
+        finally:
+            for s, handler in prev.items():
+                signal.signal(s, handler)
 
 
 if __name__ == '__main__':

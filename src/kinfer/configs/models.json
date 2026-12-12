@@ -33,6 +33,11 @@
       "size": 11520262144,
       "sha256": "3e80ff27db61a06ada8e8357b68be81318159396b86e38254c9fa235d56c7c24"
     },
+    "attached_model": {
+      "file": "Qwen4-35B-A3B-UD-Q4_K_M-ninfer-v3-dflash2-q8_0.ninfer",
+      "size": 25350336768,
+      "sha256": "6e756c629d73494d9479c73cb8c4782b151057a4db088b55f1c2422a825e2f8e"
+    },
     "dflash2_source": {
       "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
       "revision": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",

@@ -8,7 +8,6 @@ from pathlib import Path
 import zipfile
 
 from .common import DEFAULT_SERVED_MODEL_NAME, PACKAGE_DIR, config_dir, config_path, enforce_context, read_json, write_json
-from .serve import PRESETS
 
 
 def _zip_kinfer_source(root=None, job_override=None):
@@ -41,16 +40,11 @@ def _zip_kinfer_source(root=None, job_override=None):
 
 def package_serve(root, account, owner, slug, title, destination, preset='quality', context=65536,
                   served_model_name=DEFAULT_SERVED_MODEL_NAME, api_key='', max_hours=8.5, qsa_top_blocks=None,
-                  extra_serve_args=None, kernel_sources=None, build_sm75_fork=False):
+                  extra_serve_args=None, kernel_sources=None, build_sm75_fork=False, use_dataset=True):
     """Package a private Kaggle dual-T4 serving kernel running kinfer.serve --tunnel."""
     destination = Path(destination)
     enforce_context(context)
     protocol = read_json(config_path('protocol.json', root))
-    models = read_json(config_path('models.json', root))
-    base = PRESETS[preset]
-    spec = models[base['model']]
-    needs_dflash2 = bool(not spec.get('dflash2_bundled') and spec.get('dflash2_source'))
-
     _, encoded, digest = _zip_kinfer_source(root)
     serve_argv = [
         'kinfer.serve',
@@ -73,14 +67,13 @@ def package_serve(root, account, owner, slug, title, destination, preset='qualit
     if extra_serve_args:
         serve_argv += list(extra_serve_args)
 
-    packages = [f"{name}=={version}" for name, version in protocol['packages'].items()
-                if name != 'evalplus']
-    if needs_dflash2:
-        packages += ['safetensors', 'gguf']
+    dataset = protocol.get('serve_dataset') if use_dataset and not kernel_sources else None
+    if dataset:
+        serve_argv.append('--dataset')
 
     destination.mkdir(parents=True, exist_ok=True)
     script = f'''# Generated Kinfer v2 private Kaggle serving script.
-import base64, hashlib, io, json, os, pathlib, subprocess, sys, zipfile
+import base64, hashlib, io, os, pathlib, sys, zipfile
 payload = base64.b64decode({encoded!r})
 assert hashlib.sha256(payload).hexdigest() == {digest!r}
 root = pathlib.Path('/tmp/kinfer-source')
@@ -92,17 +85,10 @@ os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
 os.environ['HF_HUB_DOWNLOAD_TIMEOUT'] = '60'
 os.environ['TOKENIZERS_PARALLELISM'] = 'false'
 os.environ['KINFER_API_KEY'] = {api_key!r}
-print(json.dumps({{'event': 'serve_install_start', 'preset': {preset!r}, 'context': {context!r}}}), flush=True)
-with (output / 'installation.log').open('w') as log:
-    res = subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', *{packages!r}],
-                         stdout=log, stderr=subprocess.STDOUT)
-if res.returncode:
-    print((output / 'installation.log').read_text()[-10000:], flush=True)
-    raise RuntimeError('Dependency installation failed')
 sys.path.insert(0, str(root / 'src'))
 sys.argv = {serve_argv!r}
 from kinfer.serve import main
-main()
+main(kaggle=True)
 '''
     (destination / 'serve_kernel.py').write_text(script, encoding='utf-8')
     metadata = {
@@ -115,7 +101,7 @@ main()
         'enable_gpu': True,
         'enable_internet': True,
         'machine_shape': 'NvidiaTeslaT4',
-        'dataset_sources': [],
+        'dataset_sources': [dataset] if dataset else [],
         'competition_sources': [],
         'kernel_sources': list(kernel_sources or []),
         'model_sources': [],

@@ -1,5 +1,6 @@
 """Standalone Kaggle CLI detection, auto-installation, and multi-account authentication."""
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -144,6 +145,7 @@ def normalize_token(raw):
     return val
 
 
+@lru_cache(maxsize=4)
 def _kaggle_cli_works(cli):
     """Return True if the candidate kaggle binary imports cleanly and is >= 1.8 (supports KGAT_ tokens)."""
     try:
@@ -202,8 +204,9 @@ def install_kaggle_cli():
     for cmd in candidates:
         res = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
         if res.returncode == 0:
+            _kaggle_cli_works.cache_clear()
             cli = find_kaggle_cli()
-            if cli and _kaggle_cli_works(cli):
+            if cli:
                 return cli
         last_err = (res.stdout + '\n' + res.stderr).strip()[-600:]
     raise RuntimeError(f'Failed to install kaggle CLI automatically:\n{last_err}')
@@ -211,7 +214,7 @@ def install_kaggle_cli():
 
 def ensure_kaggle_cli(auto_install=True):
     cli = find_kaggle_cli()
-    if cli and _kaggle_cli_works(cli):
+    if cli:
         return cli
     if not auto_install:
         raise RuntimeError('Kaggle CLI is missing or broken. Run `kinfer setup` or `uv tool install --with six kaggle`.')
@@ -266,16 +269,6 @@ def run_kaggle(account, arguments, timeout=120):
     token = accounts[slot]['token']
     with tempfile.TemporaryDirectory(prefix='kinfer-kaggle-') as profile:
         env = _account_env(token, profile)
-        username = None
-        auth = subprocess.run(
-            [cli, 'config', 'view'], env=env, capture_output=True, text=True,
-            encoding='utf-8', errors='replace', timeout=60,
-        )
-        m = re.search(r'(?im)^\s*-\s*username:\s*(\S+)', auth.stdout)
-        if auth.returncode or not m or m.group(1) == 'None':
-            raise RuntimeError(f'Kaggle account {slot} failed authentication.')
-        username = m.group(1)
-
         proc = subprocess.Popen(
             [cli, *arguments], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding='utf-8', errors='replace', **popen_session_kwargs(),
@@ -291,8 +284,7 @@ def run_kaggle(account, arguments, timeout=120):
                 out, err = proc.communicate(timeout=5)
         out = redact_secrets(out, accounts)
         err = redact_secrets(err, accounts)
-        header = f'Kaggle account {slot}: {username}\n'
-        return subprocess.CompletedProcess(proc.args, proc.returncode, out, header + err)
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
 
 def parse_gpu_remaining_hours(quota_stdout):
@@ -310,9 +302,8 @@ def parse_gpu_remaining_hours(quota_stdout):
 def inspect_account(slot):
     """Fetch username and live GPU quota for one account."""
     try:
+        username = validate_token(load_accounts()[str(slot)]['token'])
         res = run_kaggle(slot, ['quota'], timeout=45)
-        m = re.search(r'Kaggle account\s+\S+:\s+([A-Za-z0-9_-]+)', res.stderr)
-        username = m.group(1) if m else None
         gpu_rem = parse_gpu_remaining_hours(res.stdout)
         return {
             'account': str(slot),
@@ -341,9 +332,10 @@ def inspect_all_accounts():
         return list(pool.map(inspect_account, slots))
 
 
-def pick_best_account(preferred=None):
+def pick_best_account(preferred=None, infos=None):
     """Pick the configured account with the most remaining GPU quota."""
-    infos = inspect_all_accounts()
+    if infos is None:
+        infos = inspect_all_accounts()
     healthy = [x for x in infos if x.get('ok') and (x.get('gpu_remaining_hours') or 0) > 0.5]
     if not healthy:
         healthy = [x for x in infos if x.get('ok')]

@@ -153,7 +153,7 @@ def download_model_bundle(spec, scratch, output):
 
 
 def import_runtime_archive(engine, manifest_name, archive_name, binary_relpath, expected_source, scratch, output,
-                           inputs=Path('/kaggle/input'), accepted_revisions=None):
+                           inputs=Path('/kaggle/input'), accepted_revisions=None, dataset=None):
     """Import a pre-built SM75 binary archive from attached Kaggle inputs if pinned revision matches."""
     if not inputs.exists():
         return None
@@ -178,6 +178,12 @@ def import_runtime_archive(engine, manifest_name, archive_name, binary_relpath, 
         archive_path = manifest_path.with_name(archive_name + '.bin')
     if not archive_path.exists():
         return None
+    # Public datasets must match the release pinned by the package itself.
+    mount = archive_path.relative_to(inputs).parts[0]
+    if expected_source.get('sm75_fork') and (mount == 'datasets' or (dataset and mount == dataset.split('/')[1])):
+        release = expected_source['sm75_fork']['prebuilt']
+        if meta['archive_sha256'] != release['sha256'] or meta['binary_sha256'] != release['binary_sha256']:
+            raise RuntimeError('Mounted runtime does not match the pinned SM75 release')
     if sha256_file(archive_path) != meta['archive_sha256']:
         raise RuntimeError(f'Imported {engine} runtime archive SHA-256 mismatch')
     scratch = Path(scratch)
@@ -219,7 +225,6 @@ class BaseServer:
         self.profile = dict(profile)
         self.protocol = protocol
         self.output = Path(output)
-        self.output.mkdir(parents=True, exist_ok=True)
         self.context_tokens = int(profile.get('context_tokens', protocol['context_tokens']))
         enforce_context(self.context_tokens)
         self.base = 'http://127.0.0.1:8080'
@@ -228,6 +233,7 @@ class BaseServer:
         self.log = self.output / f"{profile['id']}.server.log"
         self.handle = None
         self.process = None
+        self.on_started = None
         self.owned_processes = None
         self.telemetry = TelemetrySampler(self.output / f"{profile['id']}.telemetry.jsonl")
         self.trace = Trace(
@@ -270,6 +276,7 @@ class BaseServer:
         return {'Authorization': f'Bearer {key}'} if key else {}
 
     def __enter__(self):
+        self.output.mkdir(parents=True, exist_ok=True)
         self._rebind_port()
         env = self.build_env()
         self.handle = self.log.open('w')
@@ -289,6 +296,8 @@ class BaseServer:
             self.telemetry.attach(self.process.pid)
             event('server_started', engine=self.engine, profile=self.profile['id'],
                   pid=self.process.pid, context=self.context_tokens)
+            if self.on_started:
+                self.on_started(self.base)
             deadline = time.monotonic() + self.startup_timeout
             headers = self.auth_headers()
             while time.monotonic() < deadline:
@@ -304,7 +313,7 @@ class BaseServer:
                         return self
                 except (OSError, TimeoutError):
                     pass
-                time.sleep(2)
+                time.sleep(0.5)
             tail = self.log.read_text(errors='replace')[-5000:]
             raise TimeoutError(f'{self.engine} did not become healthy within {self.startup_timeout}s:\n{tail}')
         except BaseException:
