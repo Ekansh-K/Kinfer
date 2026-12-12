@@ -8,7 +8,7 @@ Current release **v0.1.5**. Download the wheel or source archive from [GitHub Re
 
 Run multimodal `Qwen/Qwen4-35B-A3B` (text + vision, 64K to 256K context) as a private HTTPS API supporting both the **OpenAI API** (`/v1/chat/completions`, `/v1/responses`, `/v1/models`) and the **Anthropic API** (`/v1/messages`) on Kaggle's free dual NVIDIA T4 GPUs.
 
-Kinfer runs a custom-modified SM75 (Turing) fork of the NInfer CUDA kernel ([v2.1.0-sm75](https://github.com/Ekansh-K/Kinfer/releases/tag/v2.1.0-sm75), patch in [ninfer-sm75-opt.patch](src/kinfer/configs/patches/ninfer-sm75-opt.patch)) that I tuned specifically for Kaggle's dual-T4 setup (2 x 15,360 MiB VRAM, 70 W TDP each, PCIe Gen3) to reach up to 199.6 t/s prose and 168.2 t/s code.
+Kinfer runs a custom-modified SM75 (Turing) fork of the NInfer CUDA kernel ([runtime included in v0.1.5](https://github.com/Ekansh-K/Kinfer/releases/tag/v0.1.5), patch in [ninfer-sm75-opt.patch](src/kinfer/configs/patches/ninfer-sm75-opt.patch)) that I tuned specifically for Kaggle's dual-T4 setup (2 x 15,360 MiB VRAM, 70 W TDP each, PCIe Gen3) to reach up to 199.6 t/s prose and 168.2 t/s code.
 
 What I have changed in the kernel and runtime so far:
 

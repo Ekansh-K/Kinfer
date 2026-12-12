@@ -23,8 +23,8 @@
         "revision": "7ca9e879ab27ce3bc2067d202ec1e0bc444c4f18",
         "patch": "configs/patches/ninfer-sm75-opt.patch",
         "prebuilt": {
-          "tag": "v2.1.0-sm75",
-          "url": "https://github.com/Ekansh-K/Kinfer/releases/download/v2.1.0-sm75/ninfer-runtime.tar.gz",
+          "tag": "v0.1.5",
+          "url": "https://github.com/Ekansh-K/Kinfer/releases/download/v0.1.5/ninfer-runtime.tar.gz",
           "sha256": "c72ea6375e68d69622f08ec0135df849c46f90caade07e2e357f2fc39fd07358",
           "binary_sha256": "3878d5bd11aa4d0a3be97b0abe1e617a2e0f231b19f1656dbac3a24b4db886f8"
         },
