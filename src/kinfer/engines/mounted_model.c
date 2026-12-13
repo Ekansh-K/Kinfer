@@ -66,7 +66,8 @@ static ssize_t read_piece(const char *path, void *buf, size_t n, off_t offset) {
 }
 
 // NInfer rotates 64 MiB pinned staging slots and submits each to its transfer
-// stream. Fill all 16 x 4 MiB stripes in one wave while the previous slot uploads.
+// stream. Fill disjoint stripes directly in the current slot while the previous
+// slot is uploaded. Retry the original request on short reads or errors.
 ssize_t pread(int fd, void *buf, size_t bytes, off_t offset) {
     const size_t stripe = 4U << 20;
     if (bytes >= (1U << 20) && bytes <= stripe && matches(fd, "KINFER_MOUNTED_ENGRAM")) {
@@ -77,7 +78,7 @@ ssize_t pread(int fd, void *buf, size_t bytes, off_t offset) {
         matches(fd, "KINFER_MOUNTED_MODEL")) {
         const char *model = getenv("KINFER_MOUNTED_MODEL");
         int incomplete = 0;
-        #pragma omp parallel for num_threads(16) reduction(|:incomplete)
+        #pragma omp parallel for num_threads(8) reduction(|:incomplete)
         for (size_t i = 0; i < bytes; i += stripe) {
             size_t n = bytes - i < stripe ? bytes - i : stripe;
             long got = read_piece(model, (char *)buf + i, n, offset + i);

@@ -213,22 +213,26 @@ def _prefetch_bundle(bundle, marker=None, cancel=None, workers=80, chunk=8 << 20
         size = path.stat().st_size
         if size <= 0:
             return
-        fd = os.open(str(path), os.O_RDONLY)
-        try:
-            def touch(offset):
-                if cancel is not None and cancel.is_set():
-                    return
-                try:
-                    os.pread(fd, chunk, offset)
-                except OSError:
-                    pass
 
-            with ThreadPoolExecutor(max_workers=workers) as readers:
-                for _ in readers.map(touch, range(0, size, chunk)):
-                    if cancel is not None and cancel.is_set():
-                        break
+        def touch(offset):
+            if cancel is not None and cancel.is_set():
+                return
+            try:
+                # Open a separate handle per chunk: Kaggle's gcsfuse serializes concurrent
+                # preads on a shared fd and tears down HTTP range streams on offset jumps.
+                with path.open('rb', buffering=0) as handle:
+                    handle.seek(offset)
+                    handle.read(chunk)
+            except OSError:
+                pass
+
+        readers = ThreadPoolExecutor(max_workers=workers)
+        try:
+            for _ in readers.map(touch, range(0, size, chunk)):
+                if cancel is not None and cancel.is_set():
+                    break
         finally:
-            os.close(fd)
+            readers.shutdown(wait=False, cancel_futures=True)
 
     warm(bundle['model'])
     if cancel is not None and cancel.is_set():
