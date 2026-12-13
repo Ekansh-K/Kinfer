@@ -100,7 +100,7 @@ class CloudflareTunnel:
             if match:
                 found_url = match.group(0)
                 break
-            time.sleep(1)
+            time.sleep(0.25)
         if not found_url:
             self.close()
             tail = self.log_path.read_text(errors='replace')[-2000:]
@@ -124,7 +124,7 @@ class CloudflareTunnel:
                     break
             except Exception:
                 pass
-            time.sleep(2)
+            time.sleep(0.5)
         if self.process.poll() is not None:
             raise RuntimeError('cloudflared exited before tunnel verification')
         event('tunnel_ready', url=found_url, base_url=found_url + '/v1', health_verified=verified)

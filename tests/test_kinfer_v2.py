@@ -732,3 +732,41 @@ with open(sys.argv[1], 'rb') as model:
     fallback = {}
     _buffer_mounted_model(fallback, model, tmp_path)
     assert not fallback
+
+
+def test_auto_mode_races_two_accounts_and_deletes_loser(monkeypatch, tmp_path):
+    import subprocess
+    import threading
+    from kinfer import control
+
+    deleted = []
+    deleted_evt = threading.Event()
+    monkeypatch.setattr(control, 'ensure_kaggle_cli', lambda auto_install=True: 'kaggle')
+    monkeypatch.setattr(control, 'package_serve', lambda *a, **kw: None)
+    monkeypatch.setattr(control, '_save_session', lambda s, r=None: tmp_path / 'session.json')
+    monkeypatch.setattr(control.time, 'sleep', lambda _s: None)
+
+    def fake_call(account, args, timeout=120):
+        if args[:2] == ['kernels', 'delete']:
+            deleted.append((account, args[2]))
+            deleted_evt.set()
+        return subprocess.CompletedProcess(['kaggle', *args], 0, 'ok', '')
+
+    def fake_status(job):
+        # Account 2 wins immediately while account 1 stays QUEUED.
+        st = 'KernelWorkerStatus.RUNNING' if job['account'] == '2' else 'KernelWorkerStatus.QUEUED'
+        return {'handle': f"{job['owner']}/{job['slug']}", 'status': st, 'returncode': 0, 'raw': st}
+
+    monkeypatch.setattr(control, 'call_kaggle', fake_call)
+    monkeypatch.setattr(control, 'get_status', fake_status)
+
+    infos = [
+        {'account': '1', 'username': 'user1', 'ok': True, 'gpu_remaining_hours': 28.0},
+        {'account': '2', 'username': 'user2', 'ok': True, 'gpu_remaining_hours': 27.0},
+    ]
+    sess = control.launch_kaggle_serve(
+        preset='fast', account='auto', wait_ready=False, account_infos=infos,
+    )
+    assert sess['account'] == '2' and sess['owner'] == 'user2' and sess['attempts'] == 1
+    assert deleted_evt.wait(2.0)
+    assert deleted and deleted[0][0] == '1'

@@ -175,21 +175,44 @@ def _buffer_mounted_model(profile, model, directory):
     return True
 
 
-def _mounted_sha256(path, workers, chunk=8 << 20):
-    """SHA-256 of ordered binary chunk digests. Only digests wait for earlier reads."""
+def _read_cursor(cursor_path):
+    if cursor_path is None:
+        return None
+    try:
+        raw = Path(cursor_path).read_bytes()
+        if len(raw) >= 8:
+            return int.from_bytes(raw[:8], 'little')
+    except OSError:
+        pass
+    return 0
+
+
+def _mounted_sha256(path, workers, chunk=8 << 20, cursor_path=None, window_bytes=0, cancel=None):
+    """SHA-256 of ordered binary chunk digests. Optionally paces ahead of a read cursor to avoid RAM eviction."""
+    size = path.stat().st_size
+
     def read(offset):
+        if window_bytes > 0 and cursor_path is not None and offset > window_bytes:
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                if cancel is not None and cancel.is_set():
+                    raise InterruptedError('Cancelled during dataset verification')
+                cur = _read_cursor(cursor_path) or 0
+                if offset <= cur + window_bytes:
+                    break
+                time.sleep(0.05)
         with path.open('rb', buffering=0) as handle:
             handle.seek(offset)
             return hashlib.sha256(handle.read(chunk)).digest()
 
     root = hashlib.sha256()
     with ThreadPoolExecutor(max_workers=workers) as readers:
-        for digest in readers.map(read, range(0, path.stat().st_size, chunk)):
+        for digest in readers.map(read, range(0, size, chunk)):
             root.update(digest)
     return root.hexdigest()
 
 
-def _verify_bundle(bundle, model, engram, roots, marker=None, cancel=None):
+def _verify_bundle(bundle, model, engram, roots, marker=None, cancel=None, cursor_path=None):
     # Follow NInfer's load order to avoid evicting model pages with Engram.
     for role, pin in (('model', model), ('engram', engram)):
         if role == 'engram' and marker is not None:
@@ -199,7 +222,23 @@ def _verify_bundle(bundle, model, engram, roots, marker=None, cancel=None):
                     raise InterruptedError('Cancelled during dataset verification')
         path = bundle[role]
         root = roots.get(pin['sha256'])
-        digest = _mounted_sha256(path, 80) if root else sha256_file(path)
+        # On large models (>18 GiB, e.g. quality 25 GiB + 11 GiB Engram > 31 GiB RAM),
+        # pace prefetch/hash within an 8 GiB sliding window ahead of NInfer's read cursor
+        # while mounted_model.c drops uploaded pages behind the cursor.
+        use_window = (
+            role == 'model'
+            and cursor_path is not None
+            and isinstance(path, Path)
+            and path.exists()
+            and path.stat().st_size > (18 << 30)
+        )
+        if root:
+            if use_window:
+                digest = _mounted_sha256(path, 48, cursor_path=cursor_path, window_bytes=(8 << 30), cancel=cancel)
+            else:
+                digest = _mounted_sha256(path, 80)
+        else:
+            digest = sha256_file(path)
         if digest != (root or pin['sha256']):
             raise RuntimeError(f"SHA-256 mismatch for {pin['file']}")
         event('weight_verified', file=pin['file'])
@@ -301,20 +340,38 @@ def main(*, kaggle=False):
         mounted = bundle is not None
         tunnel = None
         connection = None
-        if args.tunnel or mounted:
-            pool = ThreadPoolExecutor(max_workers=2)
+        pool = None
+        if args.tunnel or mounted or kaggle:
+            pool = ThreadPoolExecutor(max_workers=4)
             if args.tunnel:
                 tunnel = CloudflareTunnel(f'http://127.0.0.1:{args.port}', args.scratch, args.output)
                 stack.callback(tunnel.close)
             stack.enter_context(pool)
         if tunnel and kaggle and args.port and args.host == '127.0.0.1':
             connection = pool.submit(tunnel.connect)
-        environment(args.output, require_dual_t4=True)
+        if not kaggle:
+            environment(args.output, require_dual_t4=True)
+
+        # Overlap runtime unpack and mounted_model.so compilation with tunnel connection.
+        build_fut = None
         if not args.binary:
-            binary = build_engine(
-                engine, protocol, args.scratch, args.output,
-                build_sm75_fork=bool(args.build_sm75_fork), root=args.root,
-            )
+            if pool is not None:
+                build_fut = pool.submit(
+                    build_engine, engine, protocol, args.scratch, args.output,
+                    build_sm75_fork=bool(args.build_sm75_fork), root=args.root,
+                )
+            else:
+                binary = build_engine(
+                    engine, protocol, args.scratch, args.output,
+                    build_sm75_fork=bool(args.build_sm75_fork), root=args.root,
+                )
+        cache = None
+        buf_fut = None
+        if mounted and kaggle and not args.binary:
+            cache = stack.enter_context(tempfile.TemporaryDirectory(prefix='kinfer-io-'))
+            buf_fut = pool.submit(_buffer_mounted_model, profile, bundle['model'], cache)
+        if build_fut is not None:
+            binary = build_fut.result()
         if not mounted:
             if args.dataset and not kaggle:
                 raise RuntimeError('Serving dataset is not mounted')
@@ -344,13 +401,17 @@ def main(*, kaggle=False):
         deadline = (time.monotonic() + args.max_hours * 3600.0) if args.max_hours > 0 else None
         try:
             marker = None
-            if mounted and kaggle and not args.binary:
-                cache = stack.enter_context(tempfile.TemporaryDirectory(prefix='kinfer-io-'))
-                if _buffer_mounted_model(profile, bundle['model'], cache):
+            cursor_path = None
+            if buf_fut is not None:
+                if buf_fut.result():
                     marker = Path(cache) / 'engram.start'
+                    cursor_path = Path(cache) / 'model.cursor'
                     env = profile['env']
                     env['KINFER_MOUNTED_ENGRAM'] = str(bundle['engram'])
                     env['KINFER_ENGRAM_START'] = str(marker)
+                    env['KINFER_MODEL_CURSOR'] = str(cursor_path)
+                    if isinstance(bundle['model'], Path) and bundle['model'].exists() and bundle['model'].stat().st_size > (18 << 30):
+                        env['KINFER_DROP_MODEL_CACHE'] = '1'
                     env.setdefault('CUDA_MODULE_LOADING', 'LAZY')
                     env.setdefault('OMP_WAIT_POLICY', 'PASSIVE')
                 else:
@@ -363,7 +424,7 @@ def main(*, kaggle=False):
             if mounted:
                 model = spec['attached_model'] if needs_dflash2_attach else spec['model']
                 check = pool.submit(_verify_bundle, bundle, model, spec['engram'],
-                                    protocol.get('chunk_sha256_8mib', {}), marker, stopped)
+                                    protocol.get('chunk_sha256_8mib', {}), marker, stopped, cursor_path)
                 stack.callback(stopped.set)
             server = create_server(engine, binary, bundle, profile, protocol, args.output)
             if tunnel and connection is None:

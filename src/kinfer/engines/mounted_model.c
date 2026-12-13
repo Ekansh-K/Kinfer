@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,6 +17,17 @@ static int matches(int fd, const char *variable) {
     struct stat actual, expected;
     return path && !fstat(fd, &actual) && !stat(path, &expected) &&
            actual.st_dev == expected.st_dev && actual.st_ino == expected.st_ino;
+}
+
+static void publish_cursor(off_t end_offset) {
+    const char *cursor_path = getenv("KINFER_MODEL_CURSOR");
+    if (!cursor_path || end_offset <= 0) return;
+    int cfd = openat(AT_FDCWD, cursor_path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+    if (cfd < 0) return;
+    uint64_t val = (uint64_t)end_offset;
+    ssize_t ignored = syscall(SYS_pwrite64, cfd, &val, sizeof(val), (off_t)0);
+    (void)ignored;
+    close(cfd);
 }
 
 static int model_open(const char *path, int flags, va_list args) {
@@ -66,8 +78,9 @@ static ssize_t read_piece(const char *path, void *buf, size_t n, off_t offset) {
 }
 
 // NInfer rotates 64 MiB pinned staging slots and submits each to its transfer
-// stream. Fill disjoint stripes directly in the current slot while the previous
-// slot is uploaded. Retry the original request on short reads or errors.
+// stream. Fill all 16 x 4 MiB stripes in one wave, publish the read cursor for
+// paced prefetching, and optionally drop already-uploaded pages so large models
+// (e.g. 25 GiB quality + 11 GiB Engram) never thrash Kaggle's 31 GiB host RAM.
 ssize_t pread(int fd, void *buf, size_t bytes, off_t offset) {
     const size_t stripe = 4U << 20;
     if (bytes >= (1U << 20) && bytes <= stripe && matches(fd, "KINFER_MOUNTED_ENGRAM")) {
@@ -78,13 +91,20 @@ ssize_t pread(int fd, void *buf, size_t bytes, off_t offset) {
         matches(fd, "KINFER_MOUNTED_MODEL")) {
         const char *model = getenv("KINFER_MOUNTED_MODEL");
         int incomplete = 0;
-        #pragma omp parallel for num_threads(8) reduction(|:incomplete)
+        #pragma omp parallel for num_threads(16) reduction(|:incomplete)
         for (size_t i = 0; i < bytes; i += stripe) {
             size_t n = bytes - i < stripe ? bytes - i : stripe;
             long got = read_piece(model, (char *)buf + i, n, offset + i);
             incomplete |= got != (long)n;
         }
-        if (!incomplete) return bytes;
+        if (!incomplete) {
+            publish_cursor(offset + (off_t)bytes);
+            const char *drop = getenv("KINFER_DROP_MODEL_CACHE");
+            if (drop && drop[0] == '1' && offset > 0) {
+                syscall(SYS_fadvise64, fd, (off_t)0, offset, POSIX_FADV_DONTNEED);
+            }
+            return bytes;
+        }
     }
     return syscall(SYS_pread64, fd, buf, bytes, offset);
 }

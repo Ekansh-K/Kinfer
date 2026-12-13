@@ -2,6 +2,7 @@
 from . import __version__
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from itertools import count
@@ -9,6 +10,7 @@ from pathlib import Path
 import re
 import secrets
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -175,25 +177,36 @@ def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_visio
         base = base[:-3]
     headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
 
-    t0 = time.monotonic()
-    health = request_json(base + '/health', timeout=15)
-    health_ms = round((time.monotonic() - t0) * 1000.0, 1)
+    def _check_health():
+        t0 = time.monotonic()
+        h = request_json(base + '/health', timeout=15)
+        return h, round((time.monotonic() - t0) * 1000.0, 1)
 
-    auth_rejected = None
-    if api_key:
+    def _check_unauth():
+        if not api_key:
+            return None
         try:
             request_json(base + '/v1/models', timeout=15)
-            auth_rejected = False
+            return False
         except urllib.error.HTTPError as exc:
-            auth_rejected = exc.code in (401, 403)
+            return exc.code in (401, 403)
 
-    models_resp = request_json(base + '/v1/models', timeout=15, headers=headers)
-    model_ids = [m.get('id') for m in models_resp.get('data', [])]
+    def _check_models():
+        resp = request_json(base + '/v1/models', timeout=15, headers=headers)
+        return [m.get('id') for m in resp.get('data', [])]
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_health = pool.submit(_check_health)
+        f_auth = pool.submit(_check_unauth)
+        f_models = pool.submit(_check_models)
+        health, health_ms = f_health.result()
+        auth_rejected = f_auth.result()
+        model_ids = f_models.result()
 
     body = {
         'model': model,
         'messages': [{'role': 'user', 'content': 'Reply with exactly the single word READY.'}],
-        'max_tokens': 64,
+        'max_tokens': 16,
         'temperature': 0.0,
         'stream': True,
     }
@@ -291,15 +304,25 @@ def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
     protocol = read_json(config_path('protocol.json', root))
     fork_exports = ((protocol['runtime_pins']['ninfer'].get('sm75_fork') or {}).get('kaggle_exports') or {})
 
-    if not account or str(account).lower() == 'auto':
+    race_accounts = []
+    auto_mode = (not account or str(account).lower() == 'auto')
+    if auto_mode:
         preferred = '5' if preset == 'quality' else '1'
         if account_infos is None:
             account_infos = inspect_all_accounts()
         account = pick_best_account(preferred=preferred, infos=account_infos)
+        healthy = sorted(
+            [i for i in (account_infos or []) if i.get('ok') and (i.get('gpu_remaining_hours') or 0) >= 2.0],
+            key=lambda x: (x['account'] == str(account), x.get('gpu_remaining_hours') or -1.0),
+            reverse=True,
+        )
+        race_accounts = [(str(i['account']), i['username']) for i in healthy[:2]]
     account = str(account)
     owner = next((i['username'] for i in account_infos or [] if i['account'] == account and i.get('ok')), None)
     if not owner:
         owner = resolve_account_owner(account)
+    if not race_accounts:
+        race_accounts = [(account, owner)]
 
     use_dataset = bool(use_dataset and use_sm75_fork and protocol.get('serve_dataset'))
     kernel_sources = []
@@ -316,68 +339,121 @@ def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
     running_handle = None
     running_slug = None
     with tempfile.TemporaryDirectory(prefix='kinfer-serve-pkg-') as tmpdir:
+        def _push_candidate(cand_acc, cand_owner, slug, title):
+            handle = f'{cand_owner}/{slug}'
+            dest = Path(tmpdir) / f'{cand_acc}-{slug}'
+            cand_ks = []
+            if not use_dataset and use_sm75_fork and not build_sm75_fork and cand_acc in fork_exports:
+                exp = fork_exports[cand_acc]
+                if exp.startswith(cand_owner + '/'):
+                    cand_ks.append(exp)
+            package_serve(
+                root, account=cand_acc, owner=cand_owner, slug=slug, title=title, destination=dest,
+                preset=preset, context=context, served_model_name=served_model_name,
+                api_key=session_key, max_hours=max_hours, qsa_top_blocks=qsa_top_blocks,
+                kernel_sources=cand_ks, build_sm75_fork=build_sm75_fork, use_dataset=use_dataset,
+            )
+            delay = 60
+            while True:
+                push_res = call_kaggle(
+                    cand_acc, ['kernels', 'push', '-p', str(dest), '--accelerator', 'NvidiaTeslaT4'],
+                    timeout=120,
+                )
+                if push_res.returncode == 0:
+                    break
+                err_txt = push_res.stdout + push_res.stderr
+                if '429 Client Error' not in err_txt:
+                    raise RuntimeError(f'Kaggle push failed for {handle}:\n{err_txt[-1200:]}')
+                if progress_cb:
+                    progress_cb(f'Kaggle rate limited the push. Retrying in {delay}s...')
+                time.sleep(delay)
+                delay = min(300, delay * 2)
+            omitted = use_dataset and 'not valid dataset sources' in (push_res.stdout + push_res.stderr).lower()
+            return {'account': cand_acc, 'owner': cand_owner, 'slug': slug, 'handle': handle,
+                    'kernel_sources': cand_ks, 'dataset_omitted': omitted}
+
         for attempt in count(1):
             suffix = '' if attempt == 1 else f'-r{attempt}'
             title_suffix = '' if attempt == 1 else f' R{attempt}'
             slug = base_slug + suffix
             title = base_title + title_suffix
-            handle = f'{owner}/{slug}'
-            dest = Path(tmpdir) / slug
-            package_serve(
-                root, account=account, owner=owner, slug=slug, title=title, destination=dest,
-                preset=preset, context=context, served_model_name=served_model_name,
-                api_key=session_key, max_hours=max_hours, qsa_top_blocks=qsa_top_blocks,
-                kernel_sources=kernel_sources, build_sm75_fork=build_sm75_fork, use_dataset=use_dataset,
-            )
-            if progress_cb:
-                limit = f'/{max_retries}' if max_retries else ''
-                progress_cb(f'Pushing {handle} on account {account} ({owner}), attempt {attempt}{limit}...')
-            delay = 60
-            while True:
-                push_res = call_kaggle(
-                    account, ['kernels', 'push', '-p', str(dest), '--accelerator', 'NvidiaTeslaT4'],
-                    timeout=120,
-                )
-                if push_res.returncode == 0:
-                    break
-                error = push_res.stdout + push_res.stderr
-                if '429 Client Error' not in error:
-                    raise RuntimeError(f'Kaggle push failed for {handle}:\n{error[-1200:]}')
+            limit = f'/{max_retries}' if max_retries else ''
+            if len(race_accounts) > 1:
                 if progress_cb:
-                    progress_cb(f'Kaggle rate limited the push. Retrying in {delay}s...')
-                time.sleep(delay)
-                delay = min(300, delay * 2)
-            if use_dataset and 'not valid dataset sources' in (push_res.stdout + push_res.stderr).lower():
+                    names = ', '.join(f'{a} ({u})' for a, u in race_accounts)
+                    progress_cb(f'Racing accounts {names} for {slug}, attempt {attempt}{limit}...')
+                with ThreadPoolExecutor(max_workers=len(race_accounts)) as pool:
+                    pushed = [fut.result() for fut in [
+                        pool.submit(_push_candidate, a, u, slug, title) for a, u in race_accounts
+                    ]]
+            else:
+                cand_acc, cand_owner = race_accounts[0]
+                if progress_cb:
+                    progress_cb(f'Pushing {cand_owner}/{slug} on account {cand_acc} ({cand_owner}), attempt {attempt}{limit}...')
+                pushed = [_push_candidate(cand_acc, cand_owner, slug, title)]
+
+            if any(p['dataset_omitted'] for p in pushed):
                 use_dataset = False
                 if progress_cb:
                     progress_cb('Kaggle omitted the dataset. Downloading the model on this worker.')
-            job = {'account': account, 'owner': owner, 'slug': slug}
+
             deadline = time.monotonic() + queue_wait_seconds
+            winner = None
+            last_statuses = {}
             try:
                 while True:
-                    time.sleep(min(3, max(0, deadline - time.monotonic())))
-                    st = get_status(job)
-                    status = (st['status'] or '').split('.')[-1].upper()
-                    if status == 'RUNNING':
-                        running_handle, running_slug = handle, slug
+                    wait_step = 2 if len(pushed) > 1 else 3
+                    time.sleep(min(wait_step, max(0, deadline - time.monotonic())))
+                    with ThreadPoolExecutor(max_workers=len(pushed)) as pool:
+                        results = list(pool.map(get_status, pushed))
+                    for item, st in zip(pushed, results):
+                        status = (st['status'] or '').split('.')[-1].upper()
+                        last_statuses[item['handle']] = (status, st['raw'])
+                        if status == 'RUNNING' and winner is None:
+                            winner = item
+                    if winner is not None:
                         break
-                    if status in ('COMPLETE', 'ERROR', 'CANCELLED', 'CANCELED'):
-                        raise RuntimeError(f"Serving kernel {handle} stopped: {st['raw']}")
+                    terminal = [
+                        (item['handle'], st['raw']) for item, st in zip(pushed, results)
+                        if (st['status'] or '').split('.')[-1].upper() in ('COMPLETE', 'ERROR', 'CANCELLED', 'CANCELED')
+                    ]
+                    if len(terminal) == len(pushed):
+                        raise RuntimeError(f"Serving kernel {terminal[0][0]} stopped: {terminal[0][1]}")
                     if time.monotonic() >= deadline:
-                        if status != 'QUEUED':
-                            raise RuntimeError(f"Could not confirm {handle} is queued: {st['raw']}")
+                        if all(s != 'QUEUED' for s, _ in last_statuses.values()):
+                            h0, (_, r0) = next(iter(last_statuses.items()))
+                            raise RuntimeError(f'Could not confirm {h0} is queued: {r0}')
                         break
             except KeyboardInterrupt:
-                if (get_status(job)['status'] or '').split('.')[-1].upper() == 'QUEUED':
-                    _delete_queued(account, handle)
+                for item in pushed:
+                    if (get_status(item)['status'] or '').split('.')[-1].upper() == 'QUEUED':
+                        _delete_queued(item['account'], item['handle'])
                 raise
-            if running_handle:
+
+            if winner is not None:
+                losers = [item for item in pushed if item is not winner]
+                if losers:
+                    def _cleanup_losers(items):
+                        for item in items:
+                            try:
+                                _delete_queued(item['account'], item['handle'])
+                            except Exception:
+                                pass
+                    threading.Thread(target=_cleanup_losers, args=(losers,), daemon=True).start()
+                account = winner['account']
+                owner = winner['owner']
+                running_handle = winner['handle']
+                running_slug = winner['slug']
+                kernel_sources = winner['kernel_sources']
+                job = winner
                 break
-            _delete_queued(account, handle)
+
+            with ThreadPoolExecutor(max_workers=len(pushed)) as pool:
+                list(pool.map(lambda it: _delete_queued(it['account'], it['handle']), pushed))
             if max_retries and attempt >= max_retries:
-                raise TimeoutError(f'{handle} remained queued after {attempt} attempts')
+                raise TimeoutError(f"{pushed[0]['handle']} remained queued after {attempt} attempts")
             if progress_cb:
-                progress_cb(f'{handle} stayed QUEUED. Deleted it and retrying...')
+                progress_cb(f"{pushed[0]['handle']} stayed QUEUED. Deleted and retrying...")
 
     session = {
         'account': account,
@@ -412,12 +488,12 @@ def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
     next_status = time.monotonic() + 20
     while time.monotonic() < deadline:
         poll_start = time.monotonic()
-        log_res = call_kaggle(account, ['kernels', 'logs', '--follow', running_handle], timeout=4)
+        log_res = call_kaggle(account, ['kernels', 'logs', '--follow', running_handle], timeout=2)
         tunnel_evt, runtime_mode = parse_tunnel_ready(log_res.stdout + '\n' + log_res.stderr)
         if tunnel_evt:
             break
         # Some Kaggle CLI versions exit immediately when the log stream is not ready.
-        time.sleep(max(0, 4 - (time.monotonic() - poll_start)))
+        time.sleep(max(0, 2 - (time.monotonic() - poll_start)))
         if time.monotonic() < next_status:
             continue
         next_status = time.monotonic() + 20

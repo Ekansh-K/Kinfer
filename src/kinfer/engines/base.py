@@ -184,21 +184,42 @@ def import_runtime_archive(engine, manifest_name, archive_name, binary_relpath, 
         release = expected_source['sm75_fork']['prebuilt']
         if meta['archive_sha256'] != release['sha256'] or meta['binary_sha256'] != release['binary_sha256']:
             raise RuntimeError('Mounted runtime does not match the pinned SM75 release')
-    if sha256_file(archive_path) != meta['archive_sha256']:
-        raise RuntimeError(f'Imported {engine} runtime archive SHA-256 mismatch')
     scratch = Path(scratch)
     scratch.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(archive_path) as archive, tempfile.TemporaryDirectory(dir=scratch) as tmp:
+
+    def _fast_extract(archive_file, staged_dir):
+        tar_bin = shutil.which('tar')
+        if os.name != 'nt' and tar_bin:
+            pigz = shutil.which('pigz')
+            cmd = [tar_bin, '-I', pigz, '-xf', str(archive_file), '-C', str(staged_dir)] if pigz else [
+                tar_bin, '-xzf', str(archive_file), '-C', str(staged_dir),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            if res.returncode == 0:
+                staged_resolved = staged_dir.resolve()
+                for item in staged_dir.rglob('*'):
+                    if item.is_symlink() or (item.is_file() and staged_resolved not in item.resolve().parents):
+                        raise RuntimeError(f'Unexpected archive member in {archive_name}: {item}')
+                return
+        with tarfile.open(archive_file) as archive:
+            for member in archive.getmembers():
+                rel = Path(member.name)
+                if not member.isfile() or rel.is_absolute() or '..' in rel.parts:
+                    raise RuntimeError(f'Unexpected archive member in {archive_name}: {member.name}')
+                dest = staged_dir / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with archive.extractfile(member) as src, dest.open('wb') as dst:
+                    shutil.copyfileobj(src, dst)
+                dest.chmod(member.mode & 0o777)
+
+    with tempfile.TemporaryDirectory(dir=scratch) as tmp:
         staged = Path(tmp)
-        for member in archive.getmembers():
-            rel = Path(member.name)
-            if not member.isfile() or rel.is_absolute() or '..' in rel.parts:
-                raise RuntimeError(f'Unexpected archive member in {archive_name}: {member.name}')
-            dest = staged / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with archive.extractfile(member) as src, dest.open('wb') as dst:
-                shutil.copyfileobj(src, dst)
-            dest.chmod(member.mode & 0o777)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            hash_fut = pool.submit(sha256_file, archive_path)
+            _fast_extract(archive_path, staged)
+            if hash_fut.result() != meta['archive_sha256']:
+                raise RuntimeError(f'Imported {engine} runtime archive SHA-256 mismatch')
         candidate = staged / binary_relpath
         if sha256_file(candidate) != meta['binary_sha256']:
             raise RuntimeError(f'Imported {engine} binary SHA-256 mismatch')
