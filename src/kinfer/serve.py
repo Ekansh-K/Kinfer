@@ -175,44 +175,21 @@ def _buffer_mounted_model(profile, model, directory):
     return True
 
 
-def _read_cursor(cursor_path):
-    if cursor_path is None:
-        return None
-    try:
-        raw = Path(cursor_path).read_bytes()
-        if len(raw) >= 8:
-            return int.from_bytes(raw[:8], 'little')
-    except OSError:
-        pass
-    return 0
-
-
-def _mounted_sha256(path, workers, chunk=8 << 20, cursor_path=None, window_bytes=0, cancel=None):
-    """SHA-256 of ordered binary chunk digests. Optionally paces ahead of a read cursor to avoid RAM eviction."""
-    size = path.stat().st_size
-
+def _mounted_sha256(path, workers, chunk=8 << 20):
+    """SHA-256 of ordered binary chunk digests. Only digests wait for earlier reads."""
     def read(offset):
-        if window_bytes > 0 and cursor_path is not None and offset > window_bytes:
-            deadline = time.monotonic() + 120
-            while time.monotonic() < deadline:
-                if cancel is not None and cancel.is_set():
-                    raise InterruptedError('Cancelled during dataset verification')
-                cur = _read_cursor(cursor_path) or 0
-                if offset <= cur + window_bytes:
-                    break
-                time.sleep(0.05)
         with path.open('rb', buffering=0) as handle:
             handle.seek(offset)
             return hashlib.sha256(handle.read(chunk)).digest()
 
     root = hashlib.sha256()
     with ThreadPoolExecutor(max_workers=workers) as readers:
-        for digest in readers.map(read, range(0, size, chunk)):
+        for digest in readers.map(read, range(0, path.stat().st_size, chunk)):
             root.update(digest)
     return root.hexdigest()
 
 
-def _verify_bundle(bundle, model, engram, roots, marker=None, cancel=None, cursor_path=None):
+def _verify_bundle(bundle, model, engram, roots, marker=None, cancel=None):
     # Follow NInfer's load order to avoid evicting model pages with Engram.
     for role, pin in (('model', model), ('engram', engram)):
         if role == 'engram' and marker is not None:
@@ -222,26 +199,48 @@ def _verify_bundle(bundle, model, engram, roots, marker=None, cancel=None, curso
                     raise InterruptedError('Cancelled during dataset verification')
         path = bundle[role]
         root = roots.get(pin['sha256'])
-        # On large models (>18 GiB, e.g. quality 25 GiB + 11 GiB Engram > 31 GiB RAM),
-        # pace prefetch/hash within an 8 GiB sliding window ahead of NInfer's read cursor
-        # while mounted_model.c drops uploaded pages behind the cursor.
-        use_window = (
-            role == 'model'
-            and cursor_path is not None
-            and isinstance(path, Path)
-            and path.exists()
-            and path.stat().st_size > (18 << 30)
-        )
-        if root:
-            if use_window:
-                digest = _mounted_sha256(path, 48, cursor_path=cursor_path, window_bytes=(8 << 30), cancel=cancel)
-            else:
-                digest = _mounted_sha256(path, 80)
-        else:
-            digest = sha256_file(path)
+        digest = _mounted_sha256(path, 80) if root else sha256_file(path)
         if digest != (root or pin['sha256']):
             raise RuntimeError(f"SHA-256 mismatch for {pin['file']}")
         event('weight_verified', file=pin['file'])
+
+
+def _prefetch_bundle(bundle, marker=None, cancel=None, workers=80, chunk=8 << 20):
+    """Zero-hash parallel page-cache warmer for immutable version-pinned Kaggle datasets."""
+    def warm(path):
+        if not isinstance(path, Path) or not path.is_file():
+            return
+        size = path.stat().st_size
+        if size <= 0:
+            return
+        fd = os.open(str(path), os.O_RDONLY)
+        try:
+            def touch(offset):
+                if cancel is not None and cancel.is_set():
+                    return
+                try:
+                    os.pread(fd, chunk, offset)
+                except OSError:
+                    pass
+
+            with ThreadPoolExecutor(max_workers=workers) as readers:
+                for _ in readers.map(touch, range(0, size, chunk)):
+                    if cancel is not None and cancel.is_set():
+                        break
+        finally:
+            os.close(fd)
+
+    warm(bundle['model'])
+    if cancel is not None and cancel.is_set():
+        return
+    if marker is not None:
+        deadline = time.monotonic() + 180
+        while not marker.exists() and time.monotonic() < deadline:
+            if cancel is not None and cancel.wait(0.05):
+                return
+    if cancel is not None and cancel.is_set():
+        return
+    warm(bundle['engram'])
 
 
 def main(*, kaggle=False):
@@ -278,6 +277,7 @@ def main(*, kaggle=False):
     p.add_argument('--output', type=Path, default=Path('/tmp/kinfer-serve-out'))
     p.add_argument('--binary', type=Path)
     p.add_argument('--dataset', action='store_true', help='Use the mounted Kaggle serving dataset')
+    p.add_argument('--verify-mounted', action='store_true', help='Run full SHA-256 verification on mounted Kaggle dataset files')
     p.add_argument('--dry-run', action='store_true')
     args = p.parse_args()
 
@@ -401,17 +401,13 @@ def main(*, kaggle=False):
         deadline = (time.monotonic() + args.max_hours * 3600.0) if args.max_hours > 0 else None
         try:
             marker = None
-            cursor_path = None
+            prefetch_stop = threading.Event()
             if buf_fut is not None:
                 if buf_fut.result():
                     marker = Path(cache) / 'engram.start'
-                    cursor_path = Path(cache) / 'model.cursor'
                     env = profile['env']
                     env['KINFER_MOUNTED_ENGRAM'] = str(bundle['engram'])
                     env['KINFER_ENGRAM_START'] = str(marker)
-                    env['KINFER_MODEL_CURSOR'] = str(cursor_path)
-                    if isinstance(bundle['model'], Path) and bundle['model'].exists() and bundle['model'].stat().st_size > (18 << 30):
-                        env['KINFER_DROP_MODEL_CACHE'] = '1'
                     env.setdefault('CUDA_MODULE_LOADING', 'LAZY')
                     env.setdefault('OMP_WAIT_POLICY', 'PASSIVE')
                 else:
@@ -421,11 +417,18 @@ def main(*, kaggle=False):
                     table = Path(cache) / bundle['engram'].name
                     shutil.copyfile(bundle['engram'], table)
                     bundle['engram'] = table
+            check = None
             if mounted:
                 model = spec['attached_model'] if needs_dflash2_attach else spec['model']
-                check = pool.submit(_verify_bundle, bundle, model, spec['engram'],
-                                    protocol.get('chunk_sha256_8mib', {}), marker, stopped, cursor_path)
-                stack.callback(stopped.set)
+                if args.verify_mounted or not kaggle:
+                    check = pool.submit(_verify_bundle, bundle, model, spec['engram'],
+                                        protocol.get('chunk_sha256_8mib', {}), marker, stopped)
+                    stack.callback(stopped.set)
+                else:
+                    # Version-pinned Kaggle dataset: mounted_bundle already verified exact sizes;
+                    # warm page cache without burning vCPUs on 37 GiB SHA-256 or blocking readiness.
+                    pool.submit(_prefetch_bundle, bundle, marker, prefetch_stop)
+                    stack.callback(prefetch_stop.set)
             server = create_server(engine, binary, bundle, profile, protocol, args.output)
             if tunnel and connection is None:
                 def start_tunnel(base):
@@ -435,7 +438,8 @@ def main(*, kaggle=False):
 
                 server.on_started = start_tunnel
             stack.enter_context(server)
-            if mounted:
+            prefetch_stop.set()
+            if check is not None:
                 check.result()
             event('serving_ready', engine=engine, preset=args.preset,
                   model=profile['served_model_name'], context=args.context,
