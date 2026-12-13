@@ -282,6 +282,7 @@ def test_kaggle_multi_account_store_and_bench_formatter(tmp_path, monkeypatch):
 
 def test_intro_banner_emblem_and_shine():
     import io
+    from kinfer import __version__
     from kinfer.banner import EMBLEM_LINES, WORDMARK_LINES, _render_frame, render_intro_banner
 
     assert len(EMBLEM_LINES) == 15
@@ -290,10 +291,21 @@ def test_intro_banner_emblem_and_shine():
     render_intro_banner(stream=buf, animate=False, compact=False)
     out = buf.getvalue()
     assert '██  ██  ██  ██  ██  ██████  ██████  █████' in out
-    assert 'v0.1.5' in out and 'Dual-T4 on Kaggle' not in out
+    assert f'v{__version__}' in out and 'Dual-T4 on Kaggle' not in out
 
     lit = _render_frame(WORDMARK_LINES, ray_pos=4.0, use_color=True)
     assert any('\x1b[1m' in line and '\x1b[38;2;' in line for line in lit)
+
+
+def test_resolve_attaches_calibrated_t4_device_profile():
+    from kinfer.serve import resolve
+
+    _, _, profile, _ = resolve(None, preset='fast')
+    prof_path = Path(profile['env']['NINFER_DEVICE_PROFILES'])
+    assert prof_path.name == 't4-device-profile.json' and prof_path.is_file()
+    data = json.loads(prof_path.read_text(encoding='utf-8'))
+    assert data['devices'][0]['hardware_class'] == 'nvidia-tesla-t4-sm75'
+    assert len(data['devices'][0]['routes']) >= 100
 
 
 def test_ui_panel_table_and_select_fallback(monkeypatch):

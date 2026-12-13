@@ -107,11 +107,15 @@ def build_ninfer(protocol, scratch, output, export=False, patch_file=None, sourc
             accepted.append(fork['revision'])
         if spec.get('revision') not in accepted:
             accepted.append(spec['revision'])
-        imported = import_runtime_archive(
-            'ninfer', 'ninfer-runtime-artifact.json', 'ninfer-runtime.tar.gz',
-            'runtime-ninfer/build/apps/ninfer-serve', spec, scratch, output,
-            accepted_revisions=accepted, dataset=protocol.get('serve_dataset'),
-        )
+        try:
+            imported = import_runtime_archive(
+                'ninfer', 'ninfer-runtime-artifact.json', 'ninfer-runtime.tar.gz',
+                'runtime-ninfer/build/apps/ninfer-serve', spec, scratch, output,
+                accepted_revisions=accepted, dataset=protocol.get('serve_dataset'),
+            )
+        except RuntimeError as exc:
+            event('dataset_runtime_skipped', engine='ninfer', reason=str(exc))
+            imported = None
         if imported is not None:
             return imported
         fork_prebuilt = _try_prebuilt_archive(

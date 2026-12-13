@@ -132,6 +132,9 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         profile['lookup_ngram'] = resolved_lookup
         profile['lookup_draft_tokens'] = resolved_lookup_tokens
     env = dict(base.get('env') or {})
+    t4_profile = config_path('t4-device-profile.json', root)
+    if t4_profile.is_file() and 'NINFER_DEVICE_PROFILES' not in os.environ:
+        env.setdefault('NINFER_DEVICE_PROFILES', str(t4_profile))
     if qsa_top_blocks is not None:
         env['NINFER_QSA_TOP_BLOCKS'] = str(int(qsa_top_blocks))
     if env:

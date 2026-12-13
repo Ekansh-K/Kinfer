@@ -4,17 +4,18 @@
 
 # Kinfer
 
-Current release **v0.1.5**. Download the wheel or source archive from [GitHub Releases](https://github.com/Ekansh-K/Kinfer/releases/tag/v0.1.5).
+Current release **v0.1.6**. Download the wheel or source archive from [GitHub Releases](https://github.com/Ekansh-K/Kinfer/releases/tag/v0.1.6).
 
 Run multimodal `Qwen/Qwen4-35B-A3B` (text + vision, 64K to 256K context) as a private HTTPS API supporting both the **OpenAI API** (`/v1/chat/completions`, `/v1/responses`, `/v1/models`) and the **Anthropic API** (`/v1/messages`) on Kaggle's free dual NVIDIA T4 GPUs.
 
-Kinfer runs a custom-modified SM75 (Turing) fork of the NInfer CUDA kernel ([runtime included in v0.1.5](https://github.com/Ekansh-K/Kinfer/releases/tag/v0.1.5), patch in [ninfer-sm75-opt.patch](src/kinfer/configs/patches/ninfer-sm75-opt.patch)) that I tuned specifically for Kaggle's dual-T4 setup (2 x 15,360 MiB VRAM, 70 W TDP each, PCIe Gen3) to reach up to 199.6 t/s prose and 168.2 t/s code.
+Kinfer runs a custom-modified SM75 (Turing) fork of the NInfer CUDA kernel ([runtime included in v0.1.6](https://github.com/Ekansh-K/Kinfer/releases/tag/v0.1.6), patch in [ninfer-sm75-opt.patch](src/kinfer/configs/patches/ninfer-sm75-opt.patch)) that I tuned specifically for Kaggle's dual-T4 setup (2 x 15,360 MiB VRAM, 70 W TDP each, PCIe Gen3) to cut 64K prefill TTFT to **44.7 s** (`1,439 tok/s`), Vision TTFT to **0.47–0.53 s**, and reach up to **199.6 t/s** prose and **168.2 t/s** code.
 
 What I have changed in the kernel and runtime so far:
 
-- **Native FP16 Tensor Core GEMMs (`sm75_mma.cuh`):** Replaced emulated BF16 paths on Turing SM75 with saturating FP16 MMA instructions, cutting 64K prefill TTFT from 68–75 s down to 57 s and boosting decode speed.
-- **Tiled QSA sparse-attention scoring (`qsa_indexer.cu`):** Added tiled indexer scoring and configurable `NINFER_QSA_TOP_BLOCKS` (`512` exact, `256` faster) to keep 64K, 128K, and 256K context fast.
+- **Native FP16 Tensor Core GEMMs (`sm75_mma.cuh`, `sm75_fp16_cublas.cuh`):** Replaced emulated BF16 MMA and cuBLAS SIMT paths on Turing SM75 (GGUF dequantized prefill, Hyper-Connections, MoE router, and BF16/Vision projections) with saturating FP16 Tensor Core GEMMs, cutting 64K prefill TTFT from 61.8 s down to **44.7 s** (`1.38x` faster) and Vision prefill up to **`1.89x` faster**.
+- **SM75 FP16 Tensor Core QSA sparse-attention scoring (`qsa_indexer.cu`):** Added native `mma.sync.aligned.m16n8k8.f32.f16` block-scoring kernels for both prefill (`32x128`) and decode (`16x256`), plus configurable `NINFER_QSA_TOP_BLOCKS` (`512` exact, `256` faster) and live Tesla T4 calibration (`137` measured SM75 routes in [t4-device-profile.json](src/kinfer/configs/t4-device-profile.json)).
 - **2x-packed tensor-parallel transfers (`tensor_parallel_words_kernel`):** Packed BF16 inter-GPU word exchanges across the PCIe link, paired with asymmetric `44,56` dual-T4 splits, tuned DFlash2 (`d7`) speculative decoding, and `GSQ-RCO-IQ2_S` + `rk4v4` KV on `fast`.
+- **Fast Kaggle cold start (`81.5 s` best `fast`, `148.9 s` best `quality`):** Mounted weights from a version-pinned public Kaggle dataset, zero-hash parallel per-handle `gcsfuse` prefetching, overlapped `tar`/`cc`/`cloudflared` setup, live streaming log exit on `tunnel_ready`, and 2-account speculative queue racing in `--account auto` mode.
 
 ## Install
 
@@ -78,10 +79,10 @@ Active connection details (`base_url`, `api_key`, `model = "kinfer-Qwen4-35B"`) 
 
 Both presets run 2-GPU tensor parallelism (`--tensor-split 44,56`) with Vision enabled (`overlay`), the 10.73 GiB Engram table in host RAM (`0.0 MiB` swap), and RadixArk DFlash2 speculative decoding.
 
-| Preset | Model | 80-Task Quality | Best Code TPS | Best Prose TPS | Best Median TPS | 64K TTFT | Peak VRAM (MiB) |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `fast` | `GSQ-RCO-IQ2_S` (13.94 GiB) | 81.25% (`65/80`) | **168.2 t/s** | **199.6 t/s** | **182.4 t/s** | 57.6 s | `[9571, 8735]` |
-| `quality` | `UD-Q4_K_M` (23.11 GiB) | 85.0% (`68/80`) | **130.1 t/s** | **196.7 t/s** | **147.5 t/s** | 57.4 s | `[13807, 14101]` |
+| Preset | Model | 80-Task Quality | Best Code TPS | Best Prose TPS | 64K Prefill TTFT (`v0.1.6`) | Vision TTFT | Best Cold Start | Peak VRAM (MiB) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `fast` | `GSQ-RCO-IQ2_S` (13.94 GiB) | 81.25% (`65/80`) | **168.2 t/s** | **199.6 t/s** | **44.7 s** (`1,439 tok/s`) | **0.47 s** | **81.5 s** (`112.1 s` 5-run mean) | `[9673, 8825]` |
+| `quality` | `UD-Q4_K_M` (23.11 GiB) | 85.0% (`68/80`) | **130.1 t/s** | **196.7 t/s** | **45.4 s** (`1,414 tok/s`) | **0.53 s** | **148.9 s** (`173.0 s` 5-run mean) | `[13907, 14221]` |
 
 ## Benchmark results
 
@@ -108,7 +109,7 @@ Kinfer mounts [the public serving dataset](https://www.kaggle.com/datasets/ekans
 
 `kinfer serve` defaults to `fast` at 64K. A kernel still marked `QUEUED` 10 seconds after a successful push is deleted and resubmitted until one runs. If Kaggle rate limits a submission, Kinfer retries the same submission after 60 seconds and doubles that delay up to five minutes. Press Ctrl+C to cancel, or use `--max-retries 3` to stop after three attempts. `--queue-wait` sets the wait in seconds. The default for `kinfer local` is `quality`.
 
-Cloudflare starts when the Kaggle worker begins setup. Kinfer verifies the model during GPU loading and starts verifying Engram when NInfer requests the table. For each mounted file it hashes 8 MiB chunks in parallel, then hashes their binary SHA-256 digests in file order. The expected values in `protocol.json` are keyed by the original whole-file SHA-256. Files without a chunk checksum get a full sequential check. Kinfer reports readiness only after verification and local health checks pass.
+Cloudflare starts in parallel while `ninfer-serve` unpacks and loads weights. On the version-pinned Kaggle dataset, Kinfer checks exact file sizes and warms the Linux page cache in parallel across independent `gcsfuse` handles without burning vCPUs on 37 GiB of SHA-256 hashing (`--verify-mounted` opts back into full 8 MiB chunk-merkle SHA-256 verification). Kinfer streams `kaggle kernels logs --follow` live so readiness triggers as soon as `tunnel_ready` arrives, and in `--account auto` mode races two healthy accounts simultaneously to skip queue spikes.
 
 The startup smoke test measures time from launch through the first nonempty streamed token, including queue retries. `kinfer serve --json` reports this as `smoke.launch_to_first_token_s` alongside `attempts`, `running_s`, and `tunnel_s`. The separate `smoke.ttft_s` measures only the chat request.
 
