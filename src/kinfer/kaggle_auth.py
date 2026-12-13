@@ -229,6 +229,7 @@ def _account_env(token, profile_dir):
         USERPROFILE=str(profile_dir),
         PYTHONIOENCODING='utf-8',
         PYTHONUTF8='1',
+        PYTHONUNBUFFERED='1',
     )
     if ':' in token and not token.startswith('KGAT_'):
         user, key = token.split(':', 1)
@@ -258,7 +259,7 @@ def validate_token(token):
         return match.group(1)
 
 
-def run_kaggle(account, arguments, timeout=120):
+def run_kaggle(account, arguments, timeout=120, stop_when=None):
     """Run a kaggle CLI command for a numbered account in an isolated temp profile."""
     accounts = load_accounts()
     slot = str(account)
@@ -269,6 +270,47 @@ def run_kaggle(account, arguments, timeout=120):
     token = accounts[slot]['token']
     with tempfile.TemporaryDirectory(prefix='kinfer-kaggle-') as profile:
         env = _account_env(token, profile)
+        if stop_when is not None:
+            import threading
+            proc = subprocess.Popen(
+                [cli, *arguments], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding='utf-8', errors='replace', bufsize=1, **popen_session_kwargs(),
+            )
+            chunks = []
+            done = threading.Event()
+
+            def _reader():
+                try:
+                    for line in proc.stdout:
+                        chunks.append(line)
+                        if stop_when(line):
+                            done.set()
+                            terminate_process(proc, force=False)
+                            break
+                except OSError:
+                    pass
+                finally:
+                    done.set()
+
+            thread = threading.Thread(target=_reader, daemon=True)
+            thread.start()
+            if not done.wait(timeout=timeout):
+                terminate_process(proc, force=False)
+                if not done.wait(timeout=5):
+                    terminate_process(proc, force=True)
+                    done.wait(timeout=3)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                terminate_process(proc, force=True)
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
+            thread.join(timeout=2)
+            out = redact_secrets(''.join(chunks), accounts)
+            return subprocess.CompletedProcess(proc.args, proc.returncode or 0, out, '')
+
         proc = subprocess.Popen(
             [cli, *arguments], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding='utf-8', errors='replace', **popen_session_kwargs(),

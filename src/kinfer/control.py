@@ -34,8 +34,11 @@ SESSION_FILENAME = '.kinfer-session.json'
 SERVE_QUEUE_WAIT = 10
 
 
-def call_kaggle(account, arguments, timeout=120):
-    return run_kaggle(account, arguments, timeout=timeout)
+def call_kaggle(account, arguments, timeout=120, stop_when=None):
+    return run_kaggle(account, arguments, timeout=timeout, stop_when=stop_when)
+
+
+_DEFAULT_CALL_KAGGLE = call_kaggle
 
 
 def parse_status(stdout):
@@ -488,7 +491,15 @@ def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
     next_status = time.monotonic() + 20
     while time.monotonic() < deadline:
         poll_start = time.monotonic()
-        log_res = call_kaggle(account, ['kernels', 'logs', '--follow', running_handle], timeout=2)
+        slice_timeout = min(20, max(5, int(deadline - time.monotonic())))
+        if call_kaggle is _DEFAULT_CALL_KAGGLE:
+            log_res = call_kaggle(
+                account, ['kernels', 'logs', '--follow', running_handle],
+                timeout=slice_timeout,
+                stop_when=lambda line: '"tunnel_ready"' in line and '"url"' in line,
+            )
+        else:
+            log_res = call_kaggle(account, ['kernels', 'logs', '--follow', running_handle], timeout=slice_timeout)
         tunnel_evt, runtime_mode = parse_tunnel_ready(log_res.stdout + '\n' + log_res.stderr)
         if tunnel_evt:
             break
