@@ -14,12 +14,12 @@ CODEX_END = '# <<< kinfer <<<'
 CLIENTS = {
     'opencode': {
         'label': 'OpenCode',
-        'desc': 'Adds kinfer/kinfer to ~/.config/opencode/opencode.json (/models)',
+        'desc': 'Adds kinfer/<model> to ~/.config/opencode/opencode.json (/models)',
         'bin': 'opencode',
     },
     'codex': {
         'label': 'Codex CLI',
-        'desc': 'Adds [profiles.kinfer] to ~/.codex/config.toml (codex -p kinfer)',
+        'desc': 'Writes ~/.codex/kinfer.config.toml (codex -p kinfer)',
         'bin': 'codex',
     },
     'pi': {
@@ -35,6 +35,32 @@ CLIENTS = {
 }
 
 
+def _is_windows():
+    return os.name == 'nt'
+
+
+def _chmod_private(path):
+    if _is_windows():
+        return
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _atomic_write_text(path, text, private=True):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    with tmp.open('w', encoding='utf-8', newline='\n') as fh:
+        fh.write(text)
+    if private:
+        _chmod_private(tmp)
+    os.replace(tmp, path)
+    if private:
+        _chmod_private(path)
+
+
 def _connected_state_path():
     return accounts_file_path().parent / 'connected.json'
 
@@ -44,7 +70,7 @@ def load_connected():
     if not path.is_file():
         return {'clients': [], 'claude_backup': None}
     try:
-        data = json.loads(path.read_text(encoding='utf-8'))
+        data = json.loads(path.read_text(encoding='utf-8-sig'))
         clients = [c for c in (data.get('clients') or []) if c in CLIENTS]
         return {'clients': clients, 'claude_backup': data.get('claude_backup')}
     except Exception:
@@ -53,39 +79,48 @@ def load_connected():
 
 def _save_connected(state):
     path = _connected_state_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix('.tmp')
     payload = {
         'clients': list(state.get('clients') or []),
         'claude_backup': state.get('claude_backup'),
     }
-    tmp.write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    os.replace(tmp, path)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    _atomic_write_text(path, json.dumps(payload, indent=2) + '\n', private=True)
 
 
 def _opencode_path():
+    override = os.environ.get('OPENCODE_CONFIG')
+    if override:
+        return Path(override).expanduser()
     if os.environ.get('XDG_CONFIG_HOME'):
-        return Path(os.environ['XDG_CONFIG_HOME']) / 'opencode' / 'opencode.json'
+        return Path(os.environ['XDG_CONFIG_HOME']).expanduser() / 'opencode' / 'opencode.json'
     return Path.home() / '.config' / 'opencode' / 'opencode.json'
 
 
+def _codex_dir():
+    override = os.environ.get('CODEX_HOME')
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / '.codex'
+
+
 def _codex_path():
-    return Path.home() / '.codex' / 'config.toml'
+    return _codex_dir() / 'kinfer.config.toml'
+
+
+def _codex_legacy_config_path():
+    return _codex_dir() / 'config.toml'
 
 
 def _pi_path():
+    override = os.environ.get('PI_CODING_AGENT_DIR')
+    if override:
+        return Path(override).expanduser() / 'models.json'
     return Path.home() / '.pi' / 'agent' / 'models.json'
 
 
 def _claude_path():
+    override = os.environ.get('CLAUDE_CONFIG_DIR')
+    if override:
+        return Path(override).expanduser() / 'settings.json'
     return Path.home() / '.claude' / 'settings.json'
 
 
@@ -98,13 +133,36 @@ def client_config_path(name):
     }[name]()
 
 
+def _find_client_bin(bin_name):
+    found = shutil.which(bin_name)
+    if found:
+        return found
+    home = Path.home()
+    dirs = [home / '.local' / 'bin', home / '.opencode' / 'bin', home / '.bun' / 'bin']
+    exts = ('',)
+    if _is_windows():
+        appdata = os.environ.get('APPDATA')
+        if appdata:
+            dirs.append(Path(appdata) / 'npm')
+        local_appdata = os.environ.get('LOCALAPPDATA')
+        if local_appdata:
+            dirs.append(Path(local_appdata) / 'Programs' / bin_name)
+        exts = ('.exe', '.cmd', '.bat', '.ps1', '')
+    for directory in dirs:
+        for ext in exts:
+            cand = directory / f'{bin_name}{ext}'
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
 def detect_clients():
     """Return status dicts for all supported clients (installed and whether Kinfer is connected)."""
     connected = set(load_connected()['clients'])
     out = []
     for cid, meta in CLIENTS.items():
         cfg = client_config_path(cid)
-        installed = bool(shutil.which(meta['bin']) or cfg.parent.exists())
+        installed = bool(_find_client_bin(meta['bin']) or cfg.parent.exists())
         out.append({
             'id': cid,
             'label': meta['label'],
@@ -119,7 +177,7 @@ def detect_clients():
 def _read_json_obj(path):
     if not path.is_file():
         return {}
-    raw = path.read_text(encoding='utf-8').strip()
+    raw = path.read_text(encoding='utf-8-sig').strip()
     if not raw:
         return {}
     data = json.loads(raw)
@@ -129,14 +187,7 @@ def _read_json_obj(path):
 
 
 def _write_json_obj(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + '.tmp')
-    tmp.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
-    os.replace(tmp, path)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    _atomic_write_text(path, json.dumps(data, indent=2) + '\n', private=True)
 
 
 def _session_fields(session):
@@ -191,52 +242,54 @@ def _detach_opencode():
 
 
 def _strip_codex_block(text):
+    normalized = text.replace('\r\n', '\n')
     pattern = re.compile(
         r'\n*' + re.escape(CODEX_START) + r'.*?' + re.escape(CODEX_END) + r'\n*',
         re.DOTALL,
     )
-    cleaned = pattern.sub('\n', text)
+    cleaned = pattern.sub('\n', normalized)
     return cleaned.strip('\n')
 
 
+def _cleanup_legacy_codex_config():
+    """Remove any legacy inline [profiles.kinfer] block from config.toml (Codex CLI >= 0.180 rejects it)."""
+    legacy = _codex_legacy_config_path()
+    if not legacy.is_file():
+        return
+    raw = legacy.read_text(encoding='utf-8-sig')
+    if CODEX_START not in raw:
+        return
+    body = _strip_codex_block(raw)
+    _atomic_write_text(legacy, (body + '\n') if body else '', private=False)
+
+
 def _attach_codex(session):
-    _, base_url, api_key, model, _, _ = _session_fields(session)
+    _, base_url, api_key, model, ctx, _ = _session_fields(session)
+    _cleanup_legacy_codex_config()
     path = _codex_path()
-    existing = path.read_text(encoding='utf-8') if path.is_file() else ''
-    body = _strip_codex_block(existing)
-    block = '\n'.join([
+    profile_text = '\n'.join([
         CODEX_START,
+        'model_provider = "kinfer"',
+        f'model = {json.dumps(model)}',
+        f'model_context_window = {ctx}',
+        '',
         '[model_providers.kinfer]',
         'name = "Kinfer (Kaggle Dual-T4)"',
         f'base_url = {json.dumps(base_url)}',
         'wire_api = "responses"',
         f'experimental_bearer_token = {json.dumps(api_key)}',
-        '',
-        '[profiles.kinfer]',
-        'model_provider = "kinfer"',
-        f'model = {json.dumps(model)}',
         CODEX_END,
+        '',
     ])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    new_text = (body + '\n\n' + block + '\n') if body else (block + '\n')
-    tmp = path.with_suffix('.toml.tmp')
-    tmp.write_text(new_text, encoding='utf-8')
-    os.replace(tmp, path)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    _atomic_write_text(path, profile_text, private=True)
     return {'client': 'codex', 'config': str(path), 'usage': 'codex --profile kinfer'}
 
 
 def _detach_codex():
+    _cleanup_legacy_codex_config()
     path = _codex_path()
-    if not path.is_file():
-        return {'client': 'codex', 'detached': True, 'config': str(path)}
-    body = _strip_codex_block(path.read_text(encoding='utf-8'))
-    tmp = path.with_suffix('.toml.tmp')
-    tmp.write_text((body + '\n') if body else '', encoding='utf-8')
-    os.replace(tmp, path)
+    if path.is_file():
+        path.unlink()
     return {'client': 'codex', 'detached': True, 'config': str(path)}
 
 
@@ -257,7 +310,7 @@ def _attach_pi(session):
                 'id': model,
                 'name': f'Qwen4-35B-A3B ({preset})',
                 'contextWindow': ctx,
-                'maxOutputTokens': 16384,
+                'maxTokens': 16384,
                 'reasoning': True,
                 'input': ['text', 'image'],
             },
@@ -287,17 +340,21 @@ _CLAUDE_ENV_KEYS = (
     'ANTHROPIC_DEFAULT_OPUS_MODEL',
     'ANTHROPIC_DEFAULT_SONNET_MODEL',
     'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+    'CLAUDE_CODE_DISABLE_1M_CONTEXT',
+    'CLAUDE_CODE_MAX_CONTEXT_TOKENS',
+    'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
+    'CLAUDE_CODE_AUTO_COMPACT_WINDOW',
 )
 
 
 def _attach_claude(session, state):
-    root_url, _, api_key, model, _, _ = _session_fields(session)
+    root_url, _, api_key, model, ctx, _ = _session_fields(session)
     path = _claude_path()
     data = _read_json_obj(path)
     env = data.setdefault('env', {})
     if state.get('claude_backup') is None:
         state['claude_backup'] = {k: env[k] for k in _CLAUDE_ENV_KEYS if k in env}
-    env.update({
+    updates = {
         'ANTHROPIC_BASE_URL': root_url,
         'ANTHROPIC_AUTH_TOKEN': api_key,
         'ANTHROPIC_API_KEY': '',
@@ -305,7 +362,15 @@ def _attach_claude(session, state):
         'ANTHROPIC_DEFAULT_OPUS_MODEL': model,
         'ANTHROPIC_DEFAULT_SONNET_MODEL': model,
         'ANTHROPIC_DEFAULT_HAIKU_MODEL': model,
-    })
+        'CLAUDE_CODE_DISABLE_1M_CONTEXT': '1',
+        'CLAUDE_CODE_MAX_CONTEXT_TOKENS': str(ctx),
+        'CLAUDE_CODE_MAX_OUTPUT_TOKENS': '16384',
+    }
+    if ctx >= 100000:
+        updates['CLAUDE_CODE_AUTO_COMPACT_WINDOW'] = str(ctx)
+    else:
+        env.pop('CLAUDE_CODE_AUTO_COMPACT_WINDOW', None)
+    env.update(updates)
     _write_json_obj(path, data)
     return {'client': 'claude', 'config': str(path), 'usage': f'claude (uses {model} via /v1/messages)'}
 

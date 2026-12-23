@@ -99,21 +99,22 @@ def test_packager_builds_valid_private_phase3_bundles(tmp_path):
 
 def test_serve_presets_and_helpers():
     engine, _, prof_q, _ = resolve(ROOT, preset='quality', context=65536)
-    assert engine == 'ninfer' and prof_q['kv'] == 'int8' and prof_q['tensor_split'] == '44,56'
-    assert prof_q['spec_type'] == 'dflash2' and prof_q['draft'] == 7 and prof_q['draft_min_p'] == 0.65
+    assert engine == 'ninfer' and prof_q['kv'] == 'int8' and prof_q['tensor_split'] == '48,52'
+    assert prof_q['spec_type'] == 'dflash2' and prof_q['draft'] == 7 and prof_q['draft_min_p'] == 0.55
     assert 'lookup_ngram' not in prof_q and prof_q['tp_prompt_partials'] == 'bf16' and prof_q['ubatch'] == 2048
-    assert prof_q['env']['NINFER_GDN_TWO_STAGE'] == '1'
+    assert prof_q['env']['NINFER_GDN_TWO_STAGE'] == '1' and prof_q['env']['NINFER_HC_DP4A'] == '1'
+    assert '--experts-per-token' in prof_q['extra_args'] and '--qsa-indexer-dtype' in prof_q['extra_args']
 
     _, _, prof_q128, _ = resolve(ROOT, preset='quality', context=131072)
-    assert prof_q128['kv'] == 'rk8v4' and prof_q128['ubatch'] == 2048
+    assert prof_q128['kv'] == 'rk8v4' and prof_q128['ubatch'] == 2048 and prof_q128['tensor_split'] == '44,56'
 
     _, _, prof_q256, _ = resolve(ROOT, preset='quality', context=262144)
-    assert prof_q256['kv'] == 'rk4v4' and prof_q256['ubatch'] == 512
+    assert prof_q256['kv'] == 'rk4v4' and prof_q256['ubatch'] == 512 and prof_q256['tensor_split'] == '44,56'
 
     _, spec_f, prof_f, _ = resolve(ROOT, preset='fast', context=65536, qsa_top_blocks=256)
     assert 'IQ2_S' in spec_f['model']['file']
-    assert prof_f['kv'] == 'rk4v4' and prof_f['tensor_split'] == '44,56' and prof_f['ubatch'] == 2048
-    assert prof_f['spec_type'] == 'dflash2' and prof_f['draft'] == 7 and prof_f['draft_min_p'] == 0.75
+    assert prof_f['kv'] == 'rk4v4' and prof_f['tensor_split'] == '50,50' and prof_f['ubatch'] == 2048
+    assert prof_f['spec_type'] == 'dflash2' and prof_f['draft'] == 7 and prof_f['draft_min_p'] == 0.65
     assert 'lookup_ngram' not in prof_f and prof_f['env']['NINFER_QSA_TOP_BLOCKS'] == '256'
 
     _, _, prof_mtp, _ = resolve(ROOT, preset='quality', spec_type='mtp', draft=2, draft_min_p=0.5,
@@ -349,18 +350,23 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / '.config'))
     monkeypatch.setenv('KINFER_ACCOUNTS_FILE', str(tmp_path / '.config/kinfer/accounts.env'))
 
-    # Seed pre-existing user configs to confirm non-destructive merge.
+    # Seed pre-existing user configs (including Windows UTF-8 BOM & legacy CRLF Codex profile)
+    # to confirm non-destructive merge and clean migration.
     oc = client_config_path('opencode')
     oc.parent.mkdir(parents=True, exist_ok=True)
-    oc.write_text(json.dumps({'provider': {'existing': {'name': 'KeepMe'}}}) + '\n', encoding='utf-8')
+    oc.write_bytes(b'\xef\xbb\xbf' + (json.dumps({'provider': {'existing': {'name': 'KeepMe'}}}) + '\n').encode('utf-8'))
 
     cx = client_config_path('codex')
+    cx_legacy = cx.parent / 'config.toml'
     cx.parent.mkdir(parents=True, exist_ok=True)
-    cx.write_text('model = "gpt-5"\nmodel_provider = "openai"\n', encoding='utf-8')
+    cx_legacy.write_bytes(
+        b'\xef\xbb\xbfmodel = "gpt-5"\r\nmodel_provider = "openai"\r\n\r\n'
+        b'# >>> kinfer >>>\r\n[profiles.kinfer]\r\nmodel = "old"\r\n# <<< kinfer <<<\r\n'
+    )
 
     cl = client_config_path('claude')
     cl.parent.mkdir(parents=True, exist_ok=True)
-    cl.write_text(json.dumps({'env': {'ANTHROPIC_MODEL': 'claude-orig', 'OTHER': '1'}}) + '\n', encoding='utf-8')
+    cl.write_bytes(b'\xef\xbb\xbf' + (json.dumps({'env': {'ANTHROPIC_MODEL': 'claude-orig', 'OTHER': '1'}}) + '\n').encode('utf-8'))
 
     session1 = {
         'url': 'https://one.trycloudflare.com',
@@ -378,32 +384,45 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     assert oc_data['provider']['kinfer']['options']['baseURL'] == 'https://one.trycloudflare.com/v1'
     assert oc_data['provider']['kinfer']['models']['kinfer-Qwen4-35B']['limit']['context'] == 131072
 
+    assert cx.name == 'kinfer.config.toml'
     cx_text = cx.read_text(encoding='utf-8')
-    assert 'model = "gpt-5"' in cx_text and '[profiles.kinfer]' in cx_text and 'wire_api = "responses"' in cx_text
+    assert 'model_provider = "kinfer"' in cx_text and 'wire_api = "responses"' in cx_text
+    assert 'model_context_window = 131072' in cx_text and '[profiles.kinfer]' not in cx_text
+    legacy_text = cx_legacy.read_text(encoding='utf-8')
+    assert 'model = "gpt-5"' in legacy_text and '[profiles.kinfer]' not in legacy_text
 
     pi_data = json.loads(client_config_path('pi').read_text(encoding='utf-8'))
     assert pi_data['providers']['kinfer']['baseUrl'] == 'https://one.trycloudflare.com/v1'
     assert pi_data['providers']['kinfer']['models'][0]['contextWindow'] == 131072
+    assert pi_data['providers']['kinfer']['models'][0]['maxTokens'] == 16384
+    assert 'maxOutputTokens' not in pi_data['providers']['kinfer']['models'][0]
 
     cl_data = json.loads(cl.read_text(encoding='utf-8'))
     assert cl_data['env']['ANTHROPIC_BASE_URL'] == 'https://one.trycloudflare.com'
     assert cl_data['env']['ANTHROPIC_MODEL'] == 'kinfer-Qwen4-35B'
+    assert cl_data['env']['CLAUDE_CODE_DISABLE_1M_CONTEXT'] == '1'
+    assert cl_data['env']['CLAUDE_CODE_MAX_CONTEXT_TOKENS'] == '131072'
+    assert cl_data['env']['CLAUDE_CODE_AUTO_COMPACT_WINDOW'] == '131072'
     assert cl_data['env']['OTHER'] == '1'
 
-    # Auto-sync updates all 4 to a fresh tunnel URL.
-    session2 = {**session1, 'url': 'https://two.trycloudflare.com', 'base_url': 'https://two.trycloudflare.com/v1', 'api_key': 'sk-kinfer-key2'}
+    # Auto-sync updates all 4 to a fresh tunnel URL and 64K context clears AUTO_COMPACT_WINDOW (<100K floor).
+    session2 = {**session1, 'url': 'https://two.trycloudflare.com', 'base_url': 'https://two.trycloudflare.com/v1', 'api_key': 'sk-kinfer-key2', 'context': 65536}
     synced = sync_connected_clients(session2)
     assert len(synced) == 4
     assert json.loads(oc.read_text(encoding='utf-8'))['provider']['kinfer']['options']['baseURL'] == 'https://two.trycloudflare.com/v1'
     assert 'https://two.trycloudflare.com/v1' in cx.read_text(encoding='utf-8')
-    assert json.loads(cl.read_text(encoding='utf-8'))['env']['ANTHROPIC_BASE_URL'] == 'https://two.trycloudflare.com'
+    cl_data2 = json.loads(cl.read_text(encoding='utf-8'))
+    assert cl_data2['env']['ANTHROPIC_BASE_URL'] == 'https://two.trycloudflare.com'
+    assert cl_data2['env']['CLAUDE_CODE_MAX_CONTEXT_TOKENS'] == '65536'
+    assert 'CLAUDE_CODE_AUTO_COMPACT_WINDOW' not in cl_data2['env']
 
     # Detach removes only Kinfer entries and restores pre-existing Claude env.
     for cid in ('opencode', 'codex', 'pi', 'claude'):
         detach_client(cid)
     assert 'kinfer' not in json.loads(oc.read_text(encoding='utf-8'))['provider']
     assert 'existing' in json.loads(oc.read_text(encoding='utf-8'))['provider']
-    assert '[profiles.kinfer]' not in cx.read_text(encoding='utf-8') and 'model = "gpt-5"' in cx.read_text(encoding='utf-8')
+    assert not cx.exists()
+    assert '[profiles.kinfer]' not in cx_legacy.read_text(encoding='utf-8') and 'model = "gpt-5"' in cx_legacy.read_text(encoding='utf-8')
     assert json.loads(cl.read_text(encoding='utf-8'))['env'] == {'ANTHROPIC_MODEL': 'claude-orig', 'OTHER': '1'}
 
     # Zip source bundle must always use POSIX forward slashes (even when packaged on Windows).
@@ -782,3 +801,261 @@ def test_auto_mode_races_two_accounts_and_deletes_loser(monkeypatch, tmp_path):
     assert sess['account'] == '2' and sess['owner'] == 'user2' and sess['attempts'] == 1
     assert deleted_evt.wait(2.0)
     assert deleted and deleted[0][0] == '1'
+
+
+def test_anti_loop_harmonic_mat_and_non_repeating_corpus():
+    from kinfer.bench import format_benchmark_table
+    from kinfer.measure import (
+        detect_repetition_loop,
+        harmonic_mean_tps,
+        has_repeated_ngram,
+        mean_accepted_tokens,
+        non_repeating_corpus_text,
+    )
+
+    # Normal code and prose must not trigger false positives.
+    good_code = (
+        'import threading\nimport time\nfrom collections import OrderedDict\n\n'
+        'class TTLCache:\n'
+        '    def __init__(self, cap, ttl):\n'
+        '        self.cap, self.ttl = cap, ttl\n'
+        '        self.lock = threading.Lock()\n'
+        '        self.data = OrderedDict()\n\n'
+        '    def get(self, key):\n'
+        '        with self.lock:\n'
+        '            val = self.data.get(key)\n'
+        '            if val is None or val[1] < time.monotonic():\n'
+        '                self.data.pop(key, None)\n'
+        '                return None\n'
+        '            self.data.move_to_end(key)\n'
+        '            return val[0]\n'
+    )
+    assert detect_repetition_loop(good_code)['loop'] is False
+
+    # Catch real Phase 4/5 degenerate loops: digit run, repeated boilerplate lines, incrementing record loop.
+    assert detect_repetition_loop('Read 12' + '0' * 120)['loop'] is True
+    assert detect_repetition_loop(
+        'Answer each question directly.\nKeep answers under 100 words.\n' * 12
+    )['loop'] is True
+    rec_loop = '\n'.join(
+        f'def record_{1470 + i}(value):\n    """Reference tag deadbeef{i:04x}."""\n    return (value * {i}) + 1'
+        for i in range(12)
+    )
+    assert detect_repetition_loop(rec_loop)['loop'] is True
+
+    # Harmonic mean TPS and Mean Accepted Tokens (MAT).
+    assert round(harmonic_mean_tps([100.0, 200.0]), 2) == 133.33
+    assert round(mean_accepted_tokens(512, 341, 600), 2) == 2.99
+    assert mean_accepted_tokens(128, 0, 0) == 1.0
+
+    # Non-repeating stdlib corpus must satisfy 32-token uniqueness for both code and prose.
+    class WordServer:
+        def __init__(self):
+            self.vocab = {}
+            self.inv = {}
+
+        def tokenize(self, text):
+            ids = []
+            for tok in text.split():
+                if tok not in self.vocab:
+                    idx = len(self.vocab) + 1
+                    self.vocab[tok] = idx
+                    self.inv[idx] = tok
+                ids.append(self.vocab[tok])
+            return ids
+
+        def detokenize(self, tokens):
+            return ' '.join(self.inv[t] for t in tokens)
+
+    srv = WordServer()
+    for domain in ('code', 'prose'):
+        txt, toks = non_repeating_corpus_text(srv, 1500, domain=domain, ngram=32)
+        assert len(toks) == 1500 and len(txt) > 2000
+        assert not has_repeated_ngram(toks, 32)
+        assert '<|' not in txt
+
+    # Updated bench table formatter renders harmonic mean and MAT.
+    tbl = format_benchmark_table({
+        'url': 'https://demo.trycloudflare.com',
+        'model': 'kinfer',
+        'code': {'completion_tokens': 256, 'ttft_s': 0.4, 'tps': 120.0, 'mat': 3.1, 'loop': False},
+        'prose': {'completion_tokens': 256, 'ttft_s': 0.4, 'tps': 100.0, 'mat': 2.7, 'loop': False},
+        'structured': {'completion_tokens': 256, 'ttft_s': 0.4, 'tps': 140.0, 'mat': 3.5, 'loop': False},
+        'harmonic_tps': 117.7,
+        'mat': 3.1,
+    })
+    assert 'Harmonic' in tbl and '117.7 t/s' in tbl and 'MAT' in tbl and '3.10' in tbl
+
+
+def test_phase6_profiles_and_packaging(tmp_path):
+    from kinfer.run import _phase6_profiles
+
+    protocol = read_json(config_path('protocol.json'))
+    jobs = read_json(config_path('jobs.json'))
+    bundle = {'model': tmp_path / 'm.ninfer', 'engram': tmp_path / 'e.ninfer', 'mmproj': None}
+    phase6_jobs = [
+        'phase6-fast-iq2s',
+        'phase6-qual-q4km-radix',
+        'phase6-qual-q4km-oceanz',
+        'phase6-gsq-q4ks',
+        'phase6-nvfp4-hc8',
+    ]
+    for job_id in phase6_jobs:
+        assert job_id in jobs
+        entries = _phase6_profiles(jobs[job_id]['mode'], vision=True)
+        assert len(entries) >= 4
+        for profile, _, _ in entries:
+            assert profile['validated_speed'] is True
+            assert profile['regimes'] == ['sampled', 'greedy']
+            srv = create_server('ninfer', tmp_path / 'bin', bundle, profile, protocol, tmp_path / profile['id'])
+            assert srv.context_tokens == 65536
+        meta = package(ROOT, job_id, tmp_path / f'pkg-{job_id}')
+        assert meta['is_private'] is True and meta['machine_shape'] == 'NvidiaTeslaT4'
+
+
+def test_phase7_profiles_and_sm75_v2_patch(tmp_path):
+    from kinfer.run import _phase7_profiles
+
+    protocol = read_json(config_path('protocol.json'))
+    jobs = read_json(config_path('jobs.json'))
+    bundle = {'model': tmp_path / 'm.ninfer', 'engram': tmp_path / 'e.ninfer', 'mmproj': None}
+    phase7_jobs = [
+        'phase7-sm75-v2-build',
+        'phase7-up-iq2s',
+        'phase7-up-nvfp4',
+        'phase7-up-q4km',
+        'phase7-v016-q4km-k6',
+    ]
+    patch_path = config_path(jobs['phase7-sm75-v2-build']['ninfer_patch'], ROOT)
+    assert patch_path.is_file() and patch_path.stat().st_size > 10000
+    for job_id in phase7_jobs:
+        assert job_id in jobs
+        entries = _phase7_profiles(jobs[job_id]['mode'], vision=True)
+        assert len(entries) >= 3
+        for profile, _, _ in entries:
+            assert profile['validated_speed'] is True
+            assert profile.get('draft', 0) <= 7
+            srv = create_server('ninfer', tmp_path / 'bin', bundle, profile, protocol, tmp_path / profile['id'])
+            assert srv.context_tokens == 65536
+        meta = package(ROOT, job_id, tmp_path / f'pkg-{job_id}')
+        assert meta['is_private'] is True and meta['machine_shape'] == 'NvidiaTeslaT4'
+
+
+def test_phase8_profiles_and_sm75_v3_patch(tmp_path):
+    from kinfer.run import _phase8_profiles
+
+    protocol = read_json(config_path('protocol.json'))
+    jobs = read_json(config_path('jobs.json'))
+    bundle = {'model': tmp_path / 'm.ninfer', 'engram': tmp_path / 'e.ninfer', 'mmproj': None}
+    phase8_jobs = [
+        'phase8-sm75v3-iq2s',
+        'phase8-sm75v3-q4km',
+        'phase8-sm75v3-mmq-sweep',
+        'phase8-prefix-and-split',
+        'phase8-sm75v3-extreme',
+    ]
+    patch_path = config_path(jobs['phase8-sm75v3-iq2s']['ninfer_patch'], ROOT)
+    assert patch_path.is_file() and patch_path.stat().st_size > 20000
+    for job_id in phase8_jobs:
+        assert job_id in jobs
+        entries = _phase8_profiles(jobs[job_id]['mode'], vision=True)
+        assert len(entries) == 4
+        for profile, _, _ in entries:
+            assert profile['validated_speed'] is True
+            assert profile.get('draft', 0) <= 7
+            srv = create_server('ninfer', tmp_path / 'bin', bundle, profile, protocol, tmp_path / profile['id'])
+            assert srv.context_tokens == 65536
+        meta = package(ROOT, job_id, tmp_path / f'pkg-{job_id}')
+        assert meta['is_private'] is True and meta['machine_shape'] == 'NvidiaTeslaT4'
+
+
+def test_clients_cross_platform_windows_and_env_overrides(tmp_path, monkeypatch):
+    import kinfer.clients as cl
+
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    monkeypatch.setenv('APPDATA', str(tmp_path / 'AppData' / 'Roaming'))
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'AppData' / 'Local'))
+    monkeypatch.setenv('OPENCODE_CONFIG', str(tmp_path / 'custom-oc' / 'opencode.json'))
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path / 'custom-codex'))
+    monkeypatch.setenv('PI_CODING_AGENT_DIR', str(tmp_path / 'custom-pi'))
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'custom-claude'))
+    monkeypatch.setenv('KINFER_ACCOUNTS_FILE', str(tmp_path / 'kinfer' / 'accounts.env'))
+
+    assert cl.client_config_path('opencode') == tmp_path / 'custom-oc' / 'opencode.json'
+    assert cl.client_config_path('codex') == tmp_path / 'custom-codex' / 'kinfer.config.toml'
+    assert cl.client_config_path('pi') == tmp_path / 'custom-pi' / 'models.json'
+    assert cl.client_config_path('claude') == tmp_path / 'custom-claude' / 'settings.json'
+
+    # Simulate Windows npm .cmd shim detection and Windows chmod skip.
+    npm_dir = tmp_path / 'AppData' / 'Roaming' / 'npm'
+    npm_dir.mkdir(parents=True, exist_ok=True)
+    (npm_dir / 'pi.cmd').write_text('@echo off\r\n', encoding='utf-8')
+    monkeypatch.setattr(cl, '_is_windows', lambda: True)
+    monkeypatch.setattr(cl.shutil, 'which', lambda _: None)
+    assert cl._find_client_bin('pi') == str(npm_dir / 'pi.cmd')
+    detected = {row['id']: row for row in cl.detect_clients()}
+    assert detected['pi']['installed'] is True
+
+    session = {
+        'url': 'https://win.trycloudflare.com',
+        'base_url': 'https://win.trycloudflare.com/v1',
+        'api_key': 'sk-win-key',
+        'model': 'kinfer-Qwen4-35B',
+        'context': 65536,
+        'preset': 'quality',
+    }
+    for cid in ('opencode', 'codex', 'pi', 'claude'):
+        res = cl.attach_client(cid, session)
+        assert Path(res['config']).is_file()
+
+
+def test_v017_sm75v3_presets_and_calibrated_profile(tmp_path):
+    from kinfer.run import _phase9_profiles
+    from kinfer.serve import resolve
+
+    protocol = read_json(config_path('protocol.json'))
+    fork = protocol['runtime_pins']['ninfer']['sm75_fork']
+    assert fork['prebuilt']['tag'] == 'v0.1.7'
+    assert fork['patch'] == 'configs/patches/ninfer-sm75-opt-v3.patch'
+    assert config_path(fork['patch'], ROOT).is_file()
+
+    cal_path = config_path('t4-device-profile.json', ROOT)
+    cal = read_json(cal_path)
+    assert cal['devices'][0]['calibration']['route_catalog'] == '16beebc21cbed176'
+    assert len(cal['devices'][0]['routes']) >= 130
+
+    _, _, fast_prof, _ = resolve(ROOT, preset='fast', context=65536)
+    assert fast_prof['tensor_split'] == '50,50'
+    assert fast_prof['kv'] == 'rk4v4'
+    assert fast_prof['draft_min_p'] == 0.65
+    assert fast_prof['tp_prompt_partials'] == 'bf16'
+    assert fast_prof['prefix_reuse'] is True
+    assert fast_prof['env']['NINFER_HC_DP4A'] == '1'
+    assert '--qsa-indexer-dtype' in fast_prof['extra_args']
+    assert '--experts-per-token' in fast_prof['extra_args']
+    assert '--expert-token-alpha' in fast_prof['extra_args']
+
+    _, _, qual_64k, _ = resolve(ROOT, preset='quality', context=65536)
+    assert qual_64k['tensor_split'] == '48,52'
+    assert qual_64k['kv'] == 'int8'
+    assert qual_64k['draft_min_p'] == 0.55
+    assert qual_64k['tp_prompt_partials'] == 'bf16'
+    assert qual_64k['prefix_reuse'] is True
+    assert qual_64k['env']['NINFER_HC_DP4A'] == '1'
+    assert '--experts-per-token' in qual_64k['extra_args']
+
+    _, _, qual_128k, _ = resolve(ROOT, preset='quality', context=131072)
+    assert qual_128k['tensor_split'] == '44,56'
+    assert qual_128k['kv'] == 'rk8v4'
+
+    jobs = read_json(config_path('jobs.json'))
+    bundle = {'model': tmp_path / 'm.ninfer', 'engram': tmp_path / 'e.ninfer', 'mmproj': None}
+    for job_id in ('phase9-v3-fastcal-iq2s', 'phase9-v3-fastcal-q4km'):
+        entries = _phase9_profiles(jobs[job_id]['mode'], vision=True, cal_profile_path=cal_path)
+        assert len(entries) == 4
+        for profile, _, _ in entries:
+            srv = create_server('ninfer', tmp_path / 'bin', bundle, profile, protocol, tmp_path / profile['id'])
+            assert srv.context_tokens == 65536
+        meta = package(ROOT, job_id, tmp_path / f'pkg-{job_id}')
+        assert meta['is_private'] is True and meta['machine_shape'] == 'NvidiaTeslaT4'

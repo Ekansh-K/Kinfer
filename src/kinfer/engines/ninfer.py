@@ -37,8 +37,16 @@ def _try_prebuilt_archive(prebuilt, source_meta, mode_label, install_subdir, scr
         extracted = install_dir / 'extracted'
         if not extracted.exists():
             extracted.mkdir(parents=True, exist_ok=True)
-            command(['tar', '-xzf', str(archive), '-C', str(extracted)],
-                    Path(output) / f'{install_subdir}.log', timeout=300)
+            if '.tar.zst' in str(prebuilt['url']):
+                if not shutil.which('zstd') and Path('/kaggle/working').exists() and hasattr(os, 'geteuid') and os.geteuid() == 0:
+                    command(['apt-get', 'update', '-qq'], Path(output) / f'{install_subdir}.log', timeout=180)
+                    command(['apt-get', 'install', '-y', '--no-install-recommends', 'zstd'],
+                            Path(output) / f'{install_subdir}.log', timeout=180)
+                command(['tar', '--zstd', '-xf', str(archive), '-C', str(extracted)],
+                        Path(output) / f'{install_subdir}.log', timeout=300)
+            else:
+                command(['tar', '-xzf', str(archive), '-C', str(extracted)],
+                        Path(output) / f'{install_subdir}.log', timeout=300)
         candidates = sorted(extracted.rglob('ninfer-serve'))
         if not candidates:
             raise RuntimeError('ninfer-serve binary not found inside prebuilt archive')
@@ -184,10 +192,12 @@ def export_ninfer_runtime(binary, spec, scratch, output):
 
 
 def attach_dflash2_q8_0(model_path, dflash2_spec, ninfer_repo_spec, scratch, output):
-    """Download RadixArk DFlash2 safetensors and append Q8_0 projections to a NInfer v3 artifact."""
+    """Download DFlash2 safetensors and append Q8_0 projections to a NInfer v3 artifact."""
     model_path = Path(model_path)
     scratch, output = Path(scratch), Path(output)
-    attached = scratch / 'models-dflash2' / f'{model_path.stem}-dflash2-q8_0.ninfer'
+    repo_slug = dflash2_spec['repo'].split('/')[0].lower()
+    suffix = '' if repo_slug == 'radixark' else f'-{repo_slug}'
+    attached = scratch / 'models-dflash2' / f'{model_path.stem}-dflash2{suffix}-q8_0.ninfer'
     if attached.exists():
         event('dflash2_attach_cached', path=str(attached), bytes=attached.stat().st_size)
         return attached
@@ -295,9 +305,11 @@ class NinferServer(BaseServer):
             if residency not in ('overlay', 'resident', 'cpu'):
                 raise ValueError(f'Unsupported NInfer vision residency: {residency}')
             args += ['--vision', '--vision-residency', residency]
+        spec_mode = profile.get('spec_type', 'mtp')
         draft = int(profile.get('draft', 0))
-        if draft > 0:
-            spec_mode = profile.get('spec_type', 'mtp')
+        if spec_mode == 'auto':
+            pass
+        elif draft > 0:
             args += ['--spec', spec_mode, '--draft-tokens', str(draft)]
             if 'draft_min_p' in profile:
                 args += ['--draft-min-p', str(profile['draft_min_p'])]
@@ -310,6 +322,8 @@ class NinferServer(BaseServer):
                          '--lookup-draft-tokens', str(profile.get('lookup_draft_tokens', 7))]
         else:
             args += ['--spec', 'none']
+        if profile.get('extra_args'):
+            args += [str(x) for x in profile['extra_args']]
         self.args = args
 
     def validate_loaded_state(self):

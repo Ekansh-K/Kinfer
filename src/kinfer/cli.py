@@ -34,24 +34,24 @@ from .kaggle_auth import (
     remove_account,
 )
 
-# Best verified dual-T4 numbers (see README benchmark table).
+# Best verified dual-T4 numbers from validated non-repeating chat benchmarks (v0.1.7, see README).
 PRESETS = {
     'fast': {
         'model': 'IQ2_S',
-        'summary': 'IQ2_S · 168.2 code / 199.6 prose t/s · 81.25% quality · ~9.6 GiB/GPU',
+        'summary': 'IQ2_S · 126–138 t/s harmonic (112–123 t/s at 64K) · 81.3% quality · ~10.1 GiB/GPU',
         'qsa_top_blocks': 256,
         'context': {
-            65536: '182.4 t/s median · 57.6s TTFT on a full 64K prompt',
+            65536: '112–123 t/s at 64K (126–138 t/s overall) · 38.0s cold / 0.11s warm TTFT',
             131072: '113.2 t/s · 129.9s TTFT on a full 128K prompt',
             262144: '122.1 t/s · 268.9s TTFT on a full 256K prompt',
         },
     },
     'quality': {
         'model': 'UD-Q4_K_M',
-        'summary': 'UD-Q4_K_M · 130.1 code / 196.7 prose t/s · 85.0% quality · ~14 GiB/GPU',
-        'qsa_top_blocks': 512,
+        'summary': 'UD-Q4_K_M · 114–123 t/s harmonic (96–102 t/s at 64K) · 85.0% quality · ~14 GiB/GPU',
+        'qsa_top_blocks': 256,
         'context': {
-            65536: '147.5 t/s median · 57.4s TTFT on a full 64K prompt',
+            65536: '96–102 t/s at 64K (114–123 t/s overall) · 39.1s cold / 0.11s warm TTFT',
             131072: '86.6 t/s · 121.4s TTFT on a full 128K prompt',
             262144: '77.5 t/s · 324.6s TTFT on a full 256K prompt',
         },
@@ -259,7 +259,7 @@ def _bench_flow():
         ui.warn('No active server. Start one first, or run `kinfer bench --url <url>`.')
         return True
     url, key, model = session['url'], session.get('api_key'), session.get('model', DEFAULT_SERVED_MODEL_NAME)
-    ui.step(f'Running Code + Prose benchmark against {url}...')
+    ui.step(f'Running Code + Prose + Structured benchmark against {url}...')
     report = quick_benchmark(url, api_key=key, model=model, max_tokens=256)
     print()
     print(format_benchmark_table(report))
@@ -400,7 +400,7 @@ def _connect_flow(inside_alt=False):
 MENU = [
     ('Start server', 'Launch a private Qwen4-35B server on Kaggle dual T4 GPUs', _start_server_flow),
     ('Connect client', 'Connect to a pre-existing or custom client', lambda: _connect_flow(inside_alt=True)),
-    ('Benchmark', 'Live Code + Prose TPS on the active server', _bench_flow),
+    ('Benchmark', 'Live Code + Prose + Structured harmonic TPS on the active server', _bench_flow),
     ('Status', 'Server health and Kaggle GPU quotas', lambda: (_print_status(serve_status_info()), _print_quotas())),
     ('Accounts', 'Check quotas, add, or remove Kaggle accounts', _accounts_flow),
     ('Stop server', 'Delete the active Kaggle kernel', _stop_flow),
@@ -508,7 +508,7 @@ def main(argv=None):
     p_status.add_argument('--quotas', action='store_true', help='Also fetch live GPU quotas for all accounts')
     p_status.add_argument('--json', action='store_true', dest='as_json')
 
-    p_bench = sub.add_parser('bench', help='Quick benchmark showing current Code TPS and Prose TPS')
+    p_bench = sub.add_parser('bench', help='Quick benchmark showing Code, Prose, and Structured harmonic TPS')
     p_bench.add_argument('--url', help='Server URL (defaults to active session)')
     p_bench.add_argument('--api-key', help='API key (defaults to active session)')
     p_bench.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME)

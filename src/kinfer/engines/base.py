@@ -110,7 +110,22 @@ def download_hf_file(repo, revision, filename, expected_size, expected_sha256, c
     if expected_size and shutil.disk_usage(cache_dir).free < expected_size + 2 * 1024**3:
         raise RuntimeError(f'Insufficient free disk in {cache_dir} for {filename}')
     event('download_start', repo=repo, file=filename, expected_bytes=expected_size)
-    path = Path(hf_hub_download(repo, filename, revision=revision, cache_dir=str(cache_dir)))
+    path = None
+    last_exc = None
+    for attempt in range(1, 5):
+        try:
+            path = Path(hf_hub_download(repo, filename, revision=revision, cache_dir=str(cache_dir)))
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt >= 4:
+                raise
+            os.environ['HF_HUB_DISABLE_XET'] = '1'
+            wait_s = 15 * attempt
+            event('download_retry', repo=repo, file=filename, attempt=attempt, wait_s=wait_s, error=str(exc)[:300])
+            time.sleep(wait_s)
+    if path is None:
+        raise last_exc
     actual_size = path.stat().st_size
     if expected_size and actual_size != expected_size:
         raise RuntimeError(f'Size mismatch for {filename}: got {actual_size}, expected {expected_size}')

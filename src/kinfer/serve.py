@@ -34,35 +34,46 @@ FAST_SM75_ENV = {
     'NINFER_PROMPT_FAST': '1',
     'NINFER_PROMPT_PV_F16': '1',
     'NINFER_SMALLT_PV_F16': '1',
+    'NINFER_QSA_TOP_BLOCKS': '256',
+    'NINFER_HC_DP4A': '1',
 }
+
+FAST_SM75_EXTRA_ARGS = [
+    '--qsa-indexer-dtype', 'int8',
+    '--experts-per-token', '6',
+    '--expert-token-alpha',
+]
 
 PRESETS = {
     'quality': {
         'model': 'ninfer-q4km',
         'split': 'tensor',
-        'tensor_split': '44,56',
+        'tensor_split': '48,52',
+        'tensor_split_by_ctx': {65536: '48,52', 131072: '44,56', 262144: '44,56'},
+        'spec_type': 'dflash2',
+        'draft': 7,
+        'draft_min_p': 0.55,
+        'lookup_ngram': 0,
+        'lookup_draft_tokens': 7,
+        'tp_prompt_partials': 'bf16',
+        'ubatch_by_ctx': {65536: 2048, 131072: 2048, 262144: 512},
+        'kv_by_ctx': {65536: 'int8', 131072: 'rk8v4', 262144: 'rk4v4'},
+        'extra_args': FAST_SM75_EXTRA_ARGS,
+        'env': FAST_SM75_ENV,
+    },
+    'fast': {
+        'model': 'ninfer-iq2s',
+        'split': 'tensor',
+        'tensor_split': '50,50',
         'spec_type': 'dflash2',
         'draft': 7,
         'draft_min_p': 0.65,
         'lookup_ngram': 0,
         'lookup_draft_tokens': 7,
         'tp_prompt_partials': 'bf16',
-        'ubatch_by_ctx': {65536: 2048, 131072: 2048, 262144: 512},
-        'kv_by_ctx': {65536: 'int8', 131072: 'rk8v4', 262144: 'rk4v4'},
-        'env': FAST_SM75_ENV,
-    },
-    'fast': {
-        'model': 'ninfer-iq2s',
-        'split': 'tensor',
-        'tensor_split': '44,56',
-        'spec_type': 'dflash2',
-        'draft': 7,
-        'draft_min_p': 0.75,
-        'lookup_ngram': 0,
-        'lookup_draft_tokens': 7,
-        'tp_prompt_partials': 'bf16',
         'ubatch_by_ctx': {65536: 2048, 131072: 2048, 262144: 2048},
         'kv_by_ctx': {65536: 'rk4v4', 131072: 'rk4v4', 262144: 'rk4v4'},
+        'extra_args': FAST_SM75_EXTRA_ARGS,
         'env': FAST_SM75_ENV,
     },
 }
@@ -97,7 +108,15 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
     resolved_spec = spec_type or base['spec_type']
     resolved_draft = base['draft'] if draft is None else int(draft)
     resolved_min_p = base['draft_min_p'] if draft_min_p is None else float(draft_min_p)
-    resolved_tsplit = tensor_split if tensor_split is not None else base['tensor_split']
+    resolved_tsplit = (
+        tensor_split
+        if tensor_split is not None
+        else (
+            _select_by_context(base['tensor_split_by_ctx'], context, base['tensor_split'])
+            if base.get('tensor_split_by_ctx')
+            else base['tensor_split']
+        )
+    )
     resolved_ubatch = ubatch if ubatch is not None else _select_by_context(base['ubatch_by_ctx'], context, None)
     resolved_lookup = base['lookup_ngram'] if lookup_ngram is None else int(lookup_ngram)
     resolved_lookup_tokens = base['lookup_draft_tokens'] if lookup_draft_tokens is None else int(lookup_draft_tokens)
@@ -131,6 +150,9 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
     if resolved_lookup > 0:
         profile['lookup_ngram'] = resolved_lookup
         profile['lookup_draft_tokens'] = resolved_lookup_tokens
+    extra_args = list(base.get('extra_args') or [])
+    if extra_args:
+        profile['extra_args'] = extra_args
     env = dict(base.get('env') or {})
     t4_profile = config_path('t4-device-profile.json', root)
     if t4_profile.is_file() and 'NINFER_DEVICE_PROFILES' not in os.environ:
@@ -253,7 +275,7 @@ def _prefetch_bundle(bundle, marker=None, cancel=None, workers=80, chunk=8 << 20
 def main(*, kaggle=False):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--preset', choices=sorted(PRESETS), default='quality',
-                   help='quality (UD-Q4_K_M + DFlash2 d7, 85.0% quality) or fast (GSQ-RCO-IQ2_S + DFlash2 d7, 81.25% quality, up to 182 TPS at 64K)')
+                   help='quality (UD-Q4_K_M + DFlash2 d7, 85.0% quality, ~100-110 t/s) or fast (GSQ-RCO-IQ2_S + DFlash2 d7, 81.25% quality, ~120-129 t/s)')
     p.add_argument('--model', help='Override model key from configs/models.json')
     p.add_argument('--root', type=Path, default=None, help='Optional repo root override for configs')
     p.add_argument('--context', type=int, default=65536)
