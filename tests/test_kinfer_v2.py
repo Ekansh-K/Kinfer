@@ -278,7 +278,7 @@ def test_kaggle_multi_account_store_and_bench_formatter(tmp_path, monkeypatch):
         'prose': {'completion_tokens': 256, 'ttft_s': 0.52, 'tps': 199.6},
         'median_tps': 183.9,
     })
-    assert '168.2 t/s' in table and '199.6 t/s' in table and '183.9 t/s' in table
+    assert '168.2 tps' in table and '199.6 tps' in table and '183.9 tps' in table
 
 
 def test_intro_banner_emblem_and_shine():
@@ -316,8 +316,8 @@ def test_ui_panel_table_and_select_fallback(monkeypatch):
     assert len({len(line) for line in box}) == 1
     assert box[0].startswith('╭─ Kinfer') and box[-1].startswith('╰')
 
-    tbl = ui.table(['Workload', 'TPS'], [['Code', '168.2 t/s'], ['Median', '182.4 t/s']], emphasize_last=True)
-    assert '168.2 t/s' in tbl and tbl.count('─') > 0
+    tbl = ui.table(['Workload', 'TPS'], [['Code', '168.2 tps'], ['Median', '182.4 tps']], emphasize_last=True)
+    assert '168.2 tps' in tbl and tbl.count('─') > 0
 
     monkeypatch.setattr('builtins.input', lambda _prompt='': '2')
     assert ui.select('Preset', [('fast', 'a'), ('quality', 'b')]) == 1
@@ -884,7 +884,7 @@ def test_anti_loop_harmonic_mat_and_non_repeating_corpus():
         'harmonic_tps': 117.7,
         'mat': 3.1,
     })
-    assert 'Harmonic' in tbl and '117.7 t/s' in tbl and 'MAT' in tbl and '3.10' in tbl
+    assert 'Harmonic' in tbl and '117.7 tps' in tbl and 'MAT' in tbl and '3.10' in tbl
 
 
 def test_phase6_profiles_and_packaging(tmp_path):

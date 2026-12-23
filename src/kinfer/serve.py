@@ -275,7 +275,7 @@ def _prefetch_bundle(bundle, marker=None, cancel=None, workers=80, chunk=8 << 20
 def main(*, kaggle=False):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--preset', choices=sorted(PRESETS), default='quality',
-                   help='quality (UD-Q4_K_M + DFlash2 d7, 85.0% quality, ~100-110 t/s) or fast (GSQ-RCO-IQ2_S + DFlash2 d7, 81.25% quality, ~120-129 t/s)')
+                   help='quality (UD-Q4_K_M + DFlash2 d7, 85.0% quality, 114-123 tps) or fast (GSQ-RCO-IQ2_S + DFlash2 d7, 81.3% quality, 126-138 tps)')
     p.add_argument('--model', help='Override model key from configs/models.json')
     p.add_argument('--root', type=Path, default=None, help='Optional repo root override for configs')
     p.add_argument('--context', type=int, default=65536)

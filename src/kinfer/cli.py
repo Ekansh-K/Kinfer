@@ -34,26 +34,26 @@ from .kaggle_auth import (
     remove_account,
 )
 
-# Best verified dual-T4 numbers from validated non-repeating chat benchmarks (v0.1.7, see README).
+# Best verified dual-T4 numbers from validated non-repeating chat benchmarks (v0.1.7.1, see README).
 PRESETS = {
     'fast': {
         'model': 'IQ2_S',
-        'summary': 'IQ2_S · 126–138 t/s harmonic (112–123 t/s at 64K) · 81.3% quality · ~10.1 GiB/GPU',
+        'summary': 'IQ2_S · 126–138 tps · 81.3% quality · ~10.1 GiB/GPU',
         'qsa_top_blocks': 256,
         'context': {
-            65536: '112–123 t/s at 64K (126–138 t/s overall) · 38.0s cold / 0.11s warm TTFT',
-            131072: '113.2 t/s · 129.9s TTFT on a full 128K prompt',
-            262144: '122.1 t/s · 268.9s TTFT on a full 256K prompt',
+            65536: '126–138 tps · 38.0s cold / 0.11s warm TTFT',
+            131072: '113.2 tps · 129.9s TTFT on a full 128K prompt',
+            262144: '122.1 tps · 268.9s TTFT on a full 256K prompt',
         },
     },
     'quality': {
         'model': 'UD-Q4_K_M',
-        'summary': 'UD-Q4_K_M · 114–123 t/s harmonic (96–102 t/s at 64K) · 85.0% quality · ~14 GiB/GPU',
+        'summary': 'UD-Q4_K_M · 114–123 tps · 85.0% quality · ~14 GiB/GPU',
         'qsa_top_blocks': 256,
         'context': {
-            65536: '96–102 t/s at 64K (114–123 t/s overall) · 39.1s cold / 0.11s warm TTFT',
-            131072: '86.6 t/s · 121.4s TTFT on a full 128K prompt',
-            262144: '77.5 t/s · 324.6s TTFT on a full 256K prompt',
+            65536: '114–123 tps · 39.1s cold / 0.11s warm TTFT',
+            131072: '86.6 tps · 121.4s TTFT on a full 128K prompt',
+            262144: '77.5 tps · 324.6s TTFT on a full 256K prompt',
         },
     },
 }
@@ -268,16 +268,24 @@ def _bench_flow():
 
 def _accounts_flow():
     idx = ui.select('Kaggle accounts', [
-        ('Check quotas', 'Live GPU hours left on every account'),
         ('Add account', 'Paste a new Kaggle API token'),
+        ('Edit account', 'Replace the API token on an existing account'),
         ('Remove account', 'Delete a saved token'),
     ])
     if idx is None:
         return False
     if idx == 0:
-        _print_quotas()
-    elif idx == 1:
         _guided_add_account()
+    elif idx == 1:
+        accounts = load_accounts()
+        slots = sorted(accounts, key=int)
+        if not slots:
+            ui.warn('No accounts configured.')
+            return True
+        s_idx = ui.select('Edit which account?', [(f'account {s}', accounts[s].get('source') or '') for s in slots])
+        if s_idx is None:
+            return False
+        _guided_add_account(slot=slots[s_idx])
     elif idx == 2:
         accounts = load_accounts()
         slots = sorted(accounts, key=int)
@@ -400,9 +408,9 @@ def _connect_flow(inside_alt=False):
 MENU = [
     ('Start server', 'Launch a private Qwen4-35B server on Kaggle dual T4 GPUs', _start_server_flow),
     ('Connect client', 'Connect to a pre-existing or custom client', lambda: _connect_flow(inside_alt=True)),
-    ('Benchmark', 'Live Code + Prose + Structured harmonic TPS on the active server', _bench_flow),
-    ('Status', 'Server health and Kaggle GPU quotas', lambda: (_print_status(serve_status_info()), _print_quotas())),
-    ('Accounts', 'Check quotas, add, or remove Kaggle accounts', _accounts_flow),
+    ('Benchmark', 'Quickly check your tps', _bench_flow),
+    ('Status', 'Check server status and current GPU quotas', lambda: (_print_status(serve_status_info()), _print_quotas())),
+    ('Accounts', 'Add, edit, or remove Kaggle accounts', _accounts_flow),
     ('Stop server', 'Delete the active Kaggle kernel', _stop_flow),
     ('Exit', '', None),
 ]

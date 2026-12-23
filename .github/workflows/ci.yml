@@ -81,7 +81,7 @@ jobs:
           print('Kaggle version:', res.stdout.strip())
 
           print(ui.panel('Kinfer CI', [('OS', os.name), ('Model', DEFAULT_SERVED_MODEL_NAME)]))
-          print(ui.table(['Preset', 'Code', 'Prose'], [['fast', '168.2 t/s', '199.6 t/s']]))
+          print(ui.table(['Preset', 'Code', 'Prose'], [['fast', '168.2 tps', '199.6 tps']]))
 
           # Real OS clipboard write -> read round-trip on both Windows (Win32) and Ubuntu (X11/xclip)
           sample = 'https://ci.trycloudflare.com/v1\n$env:OPENAI_MODEL="kinfer-Qwen4-35B"'

@@ -162,14 +162,14 @@ def format_benchmark_table(report):
     rows = []
     for name in workloads:
         item = report[name]
-        tps_cell = f"{item['tps']:.1f} t/s" + (' [LOOP]' if item.get('loop') else '')
+        tps_cell = f"{item['tps']:.1f} tps" + (' [LOOP]' if item.get('loop') else '')
         row = [name.capitalize(), str(item['completion_tokens']), f"{item['ttft_s']:.2f}s", tps_cell]
         if has_mat:
             row.append(f"{item['mat']:.2f}" if item.get('mat') is not None else '-')
         rows.append(row)
     agg_label = 'Harmonic' if 'harmonic_tps' in report else 'Median'
     agg_tps = report.get('harmonic_tps', report.get('median_tps', 0.0))
-    summary_row = [agg_label, '', '', f"{agg_tps:.1f} t/s"]
+    summary_row = [agg_label, '', '', f"{agg_tps:.1f} tps"]
     if has_mat:
         summary_row.append(f"{report['mat']:.2f}" if report.get('mat') is not None else '-')
     rows.append(summary_row)

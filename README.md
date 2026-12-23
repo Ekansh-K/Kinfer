@@ -4,11 +4,13 @@
 
 # Kinfer
 
-Current release **v0.1.7**. Download the wheel or source archive from [GitHub Releases](https://github.com/Ekansh-K/Kinfer/releases/tag/v0.1.7).
+Current release **v0.1.7.1**. Download the wheel or source archive from [GitHub Releases](https://github.com/Ekansh-K/Kinfer/releases/tag/v0.1.7.1).
 
-Run multimodal `Qwen/Qwen4-35B-A3B` (text + vision, 64K to 256K context) as a private HTTPS API supporting both the **OpenAI API** (`/v1/chat/completions`, `/v1/responses`, `/v1/models`) and the **Anthropic API** (`/v1/messages`) on Kaggle's free dual NVIDIA T4 GPUs.
+Kinfer is an open ML research project and hands-on application built so people can try large multimodal MoE models (`Qwen/Qwen4-35B-A3B`) themselves, see how far inference optimizations can be pushed on constrained dual NVIDIA T4 GPUs, and learn how CUDA kernel tuning, quantization, sparse attention, and speculative decoding work in practice.
 
-Kinfer runs a custom SM75 (Turing) fork of `ninfer-all` (`2026-12-19.6`, [runtime included in v0.1.7](https://github.com/Ekansh-K/Kinfer/releases/tag/v0.1.7), patch in [ninfer-sm75-opt-v3.patch](src/kinfer/configs/patches/ninfer-sm75-opt-v3.patch)) tuned for Kaggle's dual-T4 setup (2 x 15,360 MiB VRAM, 70 W TDP each, PCIe Gen3) to cut cold 64K prefill TTFT to **38.0 to 39.1 s** (**0.11 s** on warm multi-turn prefix reuse), Vision TTFT to **0.47 to 0.53 s**, and deliver **126 to 138 t/s** harmonic decode (`112 to 123 t/s` at 64K) on `fast` and **114 to 123 t/s** (`96 to 102 t/s` at 64K, `68/80 = 85.0%` quality) on `quality`.
+For interactive experimentation and benchmarking, it runs `Qwen/Qwen4-35B-A3B` (text + vision, 64K to 256K context) on Kaggle's dual NVIDIA T4 GPUs behind a private HTTPS endpoint supporting both the **OpenAI API** (`/v1/chat/completions`, `/v1/responses`, `/v1/models`) and the **Anthropic API** (`/v1/messages`).
+
+Kinfer runs a custom SM75 (Turing) fork of `ninfer-all` (`2026-12-19.6`, [runtime included in v0.1.7](https://github.com/Ekansh-K/Kinfer/releases/tag/v0.1.7), patch in [ninfer-sm75-opt-v3.patch](src/kinfer/configs/patches/ninfer-sm75-opt-v3.patch)) tuned for Kaggle's dual-T4 setup (2 x 15,360 MiB VRAM, 70 W TDP each, PCIe Gen3) to cut cold 64K prefill TTFT to **38.0 to 39.1 s** (**0.11 s** on warm multi-turn prefix reuse), Vision TTFT to **0.47 to 0.53 s**, and deliver **126 to 138 tps** harmonic decode (`112 to 123 tps` at 64K) on `fast` and **114 to 123 tps** (`96 to 102 tps` at 64K, `68/80 = 85.0%` quality) on `quality`.
 
 What I have changed in the kernel and runtime:
 
@@ -17,7 +19,7 @@ What I have changed in the kernel and runtime:
 - **SM75 FP16 Tensor Core QSA sparse-attention scoring (`qsa_indexer.cu`) + INT8 QSA indexer:** Added native `mma.sync.aligned.m16n8k8.f32.f16` block-scoring kernels paired with `--qsa-indexer-dtype int8`, `NINFER_QSA_TOP_BLOCKS=256`, and a live `2026-12-19.6` Tesla T4 calibration (`139` measured SM75 routes in [t4-device-profile.json](src/kinfer/configs/t4-device-profile.json)).
 - **2x-packed tensor-parallel transfers (`tensor_parallel_words_kernel`), `K=6` token-alpha MoE routing, and prefix reuse:** Packed BF16 inter-GPU word exchanges across PCIe Gen3, paired with balanced dual-T4 splits (`50,50` on `fast`, `48,52` on `quality` at 64K), `--experts-per-token 6 --expert-token-alpha`, DFlash2 (`d7`), and `--prefix-reuse` (`50.1 s -> 0.11 s` warm 64K TTFT, `99.9%` cache reuse on multi-turn coding chats).
 - **Cross-platform coding-CLI connectors (`clients.py`):** Auto-attaches and syncs OpenCode (`~/.config/opencode/opencode.json`), Codex CLI (`~/.codex/kinfer.config.toml` standalone profile for Codex `>= 0.180`, migrating legacy `config.toml` blocks cleanly), Pi (`~/.pi/agent/models.json` with `maxTokens`), and Claude Code (`~/.claude/settings.json` with context-window guards and backup/restore) across Linux and Windows.
-- **Fast Kaggle cold start (`81.5 s` best `fast`, `148.9 s` best `quality`):** Mounted weights from a version-pinned public Kaggle dataset, zero-hash parallel per-handle `gcsfuse` prefetching, overlapped `tar`/`cc`/`cloudflared` setup, live streaming log exit on `tunnel_ready`, and 2-account speculative queue racing in `--account auto` mode.
+- **Fast Kaggle cold start (`81.5 s` best `fast`, `148.9 s` best `quality`):** Mounted weights from a version-pinned public Kaggle dataset, zero-hash parallel per-handle `gcsfuse` prefetching, overlapped `tar`/`cc`/`cloudflared` setup, and live streaming log exit on `tunnel_ready`.
 
 ## Install
 
@@ -47,15 +49,13 @@ Run `kinfer` in your terminal:
 kinfer
 ```
 
-On first launch, `kinfer` checks for the `kaggle` CLI (installing it automatically if missing), guides you through adding one or more Kaggle API tokens (`~/.config/kinfer/accounts.env`, `chmod 600`), checks your GPU quotas, and opens an interactive menu.
+On first launch, `kinfer` checks for the `kaggle` CLI (installing it automatically if missing), guides you through adding your Kaggle API token (`~/.config/kinfer/accounts.env`, `chmod 600`), checks your GPU quota, and opens an interactive menu.
 
 You can also run commands directly:
 
 ```sh
-# Manage Kaggle accounts and check live GPU quotas
+# Configure your Kaggle API token
 kinfer setup
-kinfer accounts quota
-kinfer accounts add
 
 # Start a private dual-T4 server with mounted weights and an HTTPS tunnel
 kinfer serve --preset fast --qsa-top-blocks 256
@@ -83,8 +83,8 @@ Both presets run 2-GPU tensor parallelism (`50,50` on `fast`, `48,52` on `qualit
 
 | Preset | Model | 80-Task Quality | Overall Harm TPS (Sampled / Greedy) | 64K Harm TPS (Sampled / Greedy) | 64K TTFT (Cold / Warm) | Vision TTFT | Best Cold Start | Peak VRAM (MiB) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `fast` | `GSQ-RCO-IQ2_S` (13.94 GiB) | 81.3% (`65/80`) | **126.3 / 137.9 t/s** (`140.0` peak G) | **112.4 / 123.4 t/s** | **38.0 s / 0.11 s** | **0.47 s** | **81.5 s** (`112.1 s` 5-run mean) | `[10089, 8137]` |
-| `quality` | `UD-Q4_K_M` (23.11 GiB) | 85.0% (`68/80`) | **114.4 / 122.7 t/s** | **95.7 / 101.5 t/s** | **39.1 s / 0.11 s** | **0.53 s** | **148.9 s** (`173.0 s` 5-run mean) | `[13799, 14079]` |
+| `fast` | `GSQ-RCO-IQ2_S` (13.94 GiB) | 81.3% (`65/80`) | **126.3 / 137.9 tps** (`140.0` peak G) | **112.4 / 123.4 tps** | **38.0 s / 0.11 s** | **0.47 s** | **81.5 s** (`112.1 s` 5-run mean) | `[10089, 8137]` |
+| `quality` | `UD-Q4_K_M` (23.11 GiB) | 85.0% (`68/80`) | **114.4 / 122.7 tps** | **95.7 / 101.5 tps** | **39.1 s / 0.11 s** | **0.53 s** | **148.9 s** (`173.0 s` 5-run mean) | `[13799, 14079]` |
 
 ## Benchmark results
 
@@ -92,7 +92,7 @@ All benchmarks ran on Kaggle dual T4 GPUs (2 x 15,360 MiB VRAM, Turing SM75, 70 
 
 ### Validated 64K non-repeating chat suite (`v0.1.7` SM75 Fork v3, 0 loops)
 
-| Preset / Config | Context | KV | Split | Short / 64K / Overall Sampled (t/s) | Short / 64K / Overall Greedy (t/s) | MAT (S / G) | 64K Cold TTFT | 80-Task Quality |
+| Preset / Config | Context | KV | Split | Short / 64K / Overall Sampled (tps) | Short / 64K / Overall Greedy (tps) | MAT (S / G) | 64K Cold TTFT | 80-Task Quality |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `fast` (`IQ2_S`, `K=6`, `bf16` TP, default) | 65,536 | `rk4v4` | `50,50` | 132.8 / **112.4** / **126.3** | 144.7 / **123.4** / **137.9** | 2.89 / 3.21 | **38.0 s** | **65/80 (81.3%)** |
 | `fast` (`IQ2_S`, `K=6`, `int8` TP prompt) | 65,536 | `rk4v4` | `50,50` | 150.2 / 110.4 / **136.2** | 143.4 / 120.5 / 135.9 | 2.99 / 3.21 | **35.8 s** | - |
@@ -110,17 +110,17 @@ All benchmarks ran on Kaggle dual T4 GPUs (2 x 15,360 MiB VRAM, Turing SM75, 70 
 | `quality` (`UD-Q4_K_M`, SM75 fork `b256`) | 131,072 | `rk8v4` | DFlash2 d7 p0.65 | 86.6 | 121.4 s | 0.47 s | `[14063, 14397]` |
 | `quality` (`UD-Q4_K_M`, SM75 fork `b256`) | 262,144 | `rk4v4` | DFlash2 d7 p0.65 | 77.5 | 324.6 s | 0.47 s | `[14071, 14307]` |
 
-*Note: Earlier README figures (`182.4` / `147.5 t/s` median at 64K) came from the legacy raw `/completion` synthetic-padding harness, where repetitive filler caused degeneration loops that inflated speculative acceptance. `kinfer bench` measures fresh uncached Code, Prose, and Structured JSON prompts live over the HTTPS tunnel and reports harmonic mean TPS, MAT, and loop checks.*
+*Note: Earlier README figures (`182.4` / `147.5 tps` median at 64K) came from the legacy raw `/completion` synthetic-padding harness, where repetitive filler caused degeneration loops that inflated speculative acceptance. `kinfer bench` measures fresh uncached Code, Prose, and Structured JSON prompts live over the HTTPS tunnel and reports harmonic mean TPS, MAT, and loop checks.*
 
 ## How it works
 
 Kinfer mounts [the public serving dataset](https://www.kaggle.com/datasets/ekanshkhullar/kinfer-qwen4-35b-a3b-sm75-v1) in a private Kaggle kernel. NInfer reads the model and the 10.7 GiB Engram table directly from the mount. A Linux helper compiled with `cc -fopenmp` fills NInfer's GPU staging buffers in parallel and enables sequential reads as Engram loads into RAM. If compilation fails, Kinfer stages Engram in temporary storage. Both models already include DFlash2. The mounted path skips pip, Hugging Face downloads, and the quality model rewrite. If Kaggle omits the mount, Kinfer downloads the original files. Use `--no-dataset` to select that path explicitly.
 
-`kinfer serve` defaults to `fast` at 64K. A kernel still marked `QUEUED` 10 seconds after a successful push is deleted and resubmitted until one runs. If Kaggle rate limits a submission, Kinfer retries the same submission after 60 seconds and doubles that delay up to five minutes. Press Ctrl+C to cancel, or use `--max-retries 3` to stop after three attempts. `--queue-wait` sets the wait in seconds. The default for `kinfer local` is `quality`.
+`kinfer serve` defaults to `fast` at 64K. The default for `kinfer local` is `quality`.
 
-Cloudflare starts in parallel while `ninfer-serve` unpacks and loads weights. On the version-pinned Kaggle dataset, Kinfer checks exact file sizes and warms the Linux page cache in parallel across independent `gcsfuse` handles without burning vCPUs on 37 GiB of SHA-256 hashing (`--verify-mounted` opts back into full 8 MiB chunk-merkle SHA-256 verification). Kinfer streams `kaggle kernels logs --follow` live so readiness triggers as soon as `tunnel_ready` arrives, and in `--account auto` mode races two healthy accounts simultaneously to skip queue spikes.
+Cloudflare starts in parallel while `ninfer-serve` unpacks and loads weights. On the version-pinned Kaggle dataset, Kinfer checks exact file sizes and warms the Linux page cache in parallel across independent `gcsfuse` handles without burning vCPUs on 37 GiB of SHA-256 hashing (`--verify-mounted` opts back into full 8 MiB chunk-merkle SHA-256 verification). Kinfer streams `kaggle kernels logs --follow` live so readiness triggers as soon as `tunnel_ready` arrives.
 
-The startup smoke test measures time from launch through the first nonempty streamed token, including queue retries. `kinfer serve --json` reports this as `smoke.launch_to_first_token_s` alongside `attempts`, `running_s`, and `tunnel_s`. The separate `smoke.ttft_s` measures only the chat request.
+The startup smoke test measures time from launch through the first nonempty streamed token. `kinfer serve --json` reports this as `smoke.launch_to_first_token_s` alongside `running_s` and `tunnel_s`. The separate `smoke.ttft_s` measures only the chat request.
 
 ## Development
 
