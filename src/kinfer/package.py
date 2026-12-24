@@ -55,7 +55,6 @@ def package_serve(root, account, owner, slug, title, destination, preset='qualit
         '--host', '127.0.0.1',
         '--port', '8080',
         '--tunnel',
-        '--cors',
         '--max-hours', str(max_hours),
         '--scratch', '/tmp/kinfer-serve',
         '--output', '/kaggle/working/kinfer-serve-out',
@@ -147,9 +146,9 @@ print(json.dumps({{'event': 'install_start', 'job': {job_id!r}, 'engine': job['e
 packages = [f"{{name}}=={{version}}" for name, version in protocol['packages'].items()
             if name != 'evalplus' or job.get('quality', False)]
 if job.get('attach_dflash2', False) or job.get('attach_dflash2_gguf', False):
-    packages += ['safetensors', 'gguf']
+    packages += ['safetensors>=0.4,<1', 'gguf>=0.10,<1']
 if job.get('quality', False):
-    packages += ['pyarrow', 'nltk', 'langdetect', 'immutabledict', 'absl-py', 'fire']
+    packages += ['pyarrow>=15,<22', 'nltk>=3.9,<4', 'langdetect>=1.0.9,<2', 'immutabledict>=4,<5', 'absl-py>=2,<3', 'fire>=0.6,<1']
 with (output / 'installation.log').open('w') as log:
     res = subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', *packages],
                          stdout=log, stderr=subprocess.STDOUT)

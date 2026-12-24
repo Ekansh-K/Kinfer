@@ -5,3 +5,6 @@ __pycache__/
 *.pyc
 *.egg-info/
 .kinfer-session.json
+dist/
+build/
+.venv/

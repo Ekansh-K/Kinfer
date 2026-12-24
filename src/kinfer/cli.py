@@ -2,6 +2,8 @@
 import argparse
 import json
 import os
+import re
+import shlex
 import sys
 
 from . import __version__, ui
@@ -13,10 +15,12 @@ from .clients import (
     detach_client,
     detect_clients,
     load_connected,
+    suspend_connected_clients,
     sync_connected_clients,
 )
 from .common import DEFAULT_SERVED_MODEL_NAME
 from .control import (
+    DEFAULT_SERVE_MAX_RETRIES,
     SERVE_QUEUE_WAIT,
     launch_kaggle_serve,
     load_session,
@@ -38,7 +42,7 @@ from .kaggle_auth import (
 PRESETS = {
     'fast': {
         'model': 'IQ2_S',
-        'summary': 'IQ2_S · 126–138 tps · 81.3% quality · ~10.1 GiB/GPU',
+        'summary': 'IQ2_S · 126–138 tps · ~11% faster than quality',
         'qsa_top_blocks': 256,
         'context': {
             65536: '126–138 tps · 38.0s cold / 0.11s warm TTFT',
@@ -48,7 +52,7 @@ PRESETS = {
     },
     'quality': {
         'model': 'UD-Q4_K_M',
-        'summary': 'UD-Q4_K_M · 114–123 tps · 85.0% quality · ~14 GiB/GPU',
+        'summary': 'UD-Q4_K_M · 114–123 tps · +4.6% higher quality than fast',
         'qsa_top_blocks': 256,
         'context': {
             65536: '114–123 tps · 39.1s cold / 0.11s warm TTFT',
@@ -95,18 +99,23 @@ def run_setup(auto_yes=False, show_banner=True):
     accounts = load_accounts()
     if accounts:
         ui.success(f"{len(accounts)} Kaggle account(s) configured (slots {', '.join(sorted(accounts, key=int))})")
-        if not sys.stdin.isatty() or not ui.confirm('Add another Kaggle account?', default_yes=False):
-            _print_quotas()
-            return
+        if sys.stdin.isatty() and ui.confirm('Add another Kaggle account?', default_yes=False):
+            while True:
+                try:
+                    _guided_add_account()
+                except Exception as exc:
+                    ui.error(str(exc))
+                if not sys.stdin.isatty() or not ui.confirm('Add another Kaggle account?', default_yes=False):
+                    break
     else:
         ui.warn('No Kaggle API tokens configured yet.')
-    while True:
-        try:
-            _guided_add_account()
-        except Exception as exc:
-            ui.error(str(exc))
-        if not sys.stdin.isatty() or not ui.confirm('Add another Kaggle account?', default_yes=False):
-            break
+        while True:
+            try:
+                _guided_add_account()
+            except Exception as exc:
+                ui.error(str(exc))
+            if not sys.stdin.isatty() or not ui.confirm('Add another Kaggle account?', default_yes=False):
+                break
     _print_quotas()
 
 
@@ -158,9 +167,19 @@ def _print_serve_summary(session):
     print(ui.panel('Kinfer server', rows))
 
 
+def _print_suspended(suspended):
+    if not suspended:
+        return
+    names = ', '.join(CLIENTS[c]['label'] for c in suspended if c in CLIENTS)
+    if names:
+        ui.step(f'Removed Kinfer from {names} while stopped (will auto-sync on next start)')
+
+
 def _print_status(info):
     if not info.get('active'):
-        print(ui.panel('Server', [('Status', 'no active server', ui.DIM)]))
+        note = info.get('note') if info.get('expired') else 'no active server'
+        print(ui.panel('Server', [('Status', note, ui.WARN if info.get('expired') else ui.DIM)]))
+        _print_suspended(info.get('suspended_clients'))
         return
     health = info.get('health') or {}
     state = 'live' if health.get('status') == 'ok' else (health.get('error') or 'starting')
@@ -179,6 +198,9 @@ def _print_stop(res):
         ui.success(f"Stopped and deleted {res['handle']} (account {res['account']})")
     else:
         ui.warn(res.get('note') or res.get('output') or 'Stop failed')
+        if res.get('session_retained'):
+            ui.warn('Session file was kept so you can retry `kinfer stop`.')
+    _print_suspended(res.get('suspended_clients'))
 
 
 def _resolve_target(args):
@@ -197,6 +219,10 @@ def _resolve_target(args):
 def _home_panel():
     accounts = load_accounts()
     session = load_session()
+    conn_state = load_connected()
+    if not session and conn_state.get('active'):
+        suspend_connected_clients()
+        conn_state = load_connected()
     rows = [('Accounts', f"{len(accounts)} configured ({', '.join(sorted(accounts, key=int)) or 'none'})")]
     if session and session.get('base_url'):
         rows += [('Server', session['base_url'], ui.OK),
@@ -205,9 +231,10 @@ def _home_panel():
         rows.append(('Server', f"starting · {session['handle']}", ui.WARN))
     else:
         rows.append(('Server', 'none', ui.DIM))
-    connected = load_connected().get('clients') or []
+    connected = conn_state.get('clients') or []
     if connected:
-        rows.append(('Clients', ', '.join(connected) + ' (auto-sync)', ui.ACCENT))
+        suffix = 'live · auto-sync' if conn_state.get('active') else 'auto-sync · hidden until server starts'
+        rows.append(('Clients', f"{', '.join(connected)} ({suffix})", ui.ACCENT if conn_state.get('active') else ui.DIM))
     print()
     print(ui.panel('Kinfer', rows))
 
@@ -243,6 +270,7 @@ def _start_server_flow():
     session = launch_kaggle_serve(
         preset=preset, account=account, account_infos=infos, context=ctx_opts[c_idx],
         qsa_top_blocks=PRESETS[preset]['qsa_top_blocks'],
+        max_retries=DEFAULT_SERVE_MAX_RETRIES,
         run_smoke=True, run_vision_smoke=False, progress_cb=ui.step,
     )
     _print_serve_summary(session)
@@ -312,20 +340,33 @@ def _stop_flow():
     return True
 
 
+_SAFE_DOUBLE_QUOTE_RE = re.compile(r'^[A-Za-z0-9._:/@-]+$')
+
+
+def _quote_bash_value(val):
+    return f'"{val}"' if _SAFE_DOUBLE_QUOTE_RE.match(val) else shlex.quote(val)
+
+
+def _quote_ps_value(val):
+    if _SAFE_DOUBLE_QUOTE_RE.match(val):
+        return f'"{val}"'
+    return "'" + val.replace("'", "''") + "'"
+
+
 def custom_client_details(session):
     """Build connection fields and copy-ready Bash / PowerShell env snippets for custom clients."""
     base_url = (session.get('base_url') or (session.get('url', '').rstrip('/') + '/v1')).rstrip('/')
     api_key = session.get('api_key') or ''
     model = session.get('model') or DEFAULT_SERVED_MODEL_NAME
     bash = (
-        f'export OPENAI_BASE_URL="{base_url}"\n'
-        f'export OPENAI_API_KEY="{api_key}"\n'
-        f'export OPENAI_MODEL="{model}"'
+        f'export OPENAI_BASE_URL={_quote_bash_value(base_url)}\n'
+        f'export OPENAI_API_KEY={_quote_bash_value(api_key)}\n'
+        f'export OPENAI_MODEL={_quote_bash_value(model)}'
     )
     powershell = (
-        f'$env:OPENAI_BASE_URL="{base_url}"\n'
-        f'$env:OPENAI_API_KEY="{api_key}"\n'
-        f'$env:OPENAI_MODEL="{model}"'
+        f'$env:OPENAI_BASE_URL={_quote_ps_value(base_url)}\n'
+        f'$env:OPENAI_API_KEY={_quote_ps_value(api_key)}\n'
+        f'$env:OPENAI_MODEL={_quote_ps_value(model)}'
     )
     return {
         'base_url': base_url,
@@ -367,7 +408,7 @@ def _connect_flow(inside_alt=False):
     for c in detected:
         tags = []
         if c['connected']:
-            tags.append('connected')
+            tags.append('connected' if c.get('active') else 'auto-sync · hidden')
         elif c['installed']:
             tags.append('detected')
         tag_str = f"[{' · '.join(tags)}] " if tags else ''
@@ -509,7 +550,8 @@ def main(argv=None):
     p_serve.add_argument('--ready-timeout', type=int, default=900)
     p_serve.add_argument('--queue-wait', type=int, default=SERVE_QUEUE_WAIT,
                          help='Seconds to wait after a successful push before retrying a queued kernel (default: %(default)s)')
-    p_serve.add_argument('--max-retries', type=int, default=0, help='Maximum attempts (0 retries queued kernels until running)')
+    p_serve.add_argument('--max-retries', type=int, default=DEFAULT_SERVE_MAX_RETRIES,
+                         help='Maximum attempts (default: %(default)s; 0 retries indefinitely)')
     p_serve.add_argument('--json', action='store_true', dest='as_json')
 
     p_status = sub.add_parser('status', help='Check active serving session and Kaggle GPU quotas')

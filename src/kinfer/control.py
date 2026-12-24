@@ -16,7 +16,16 @@ import urllib.error
 import urllib.request
 
 from .bench import format_benchmark_table, quick_benchmark
-from .common import DEFAULT_SERVED_MODEL_NAME, config_path, read_json, request_json, write_json
+from .common import (
+    DEFAULT_SERVED_MODEL_NAME,
+    config_path,
+    ensure_private_dir,
+    read_json,
+    request_json,
+    validate_http_url,
+    write_json,
+    write_private_json,
+)
 from .kaggle_auth import (
     accounts_file_path,
     ensure_kaggle_cli,
@@ -32,6 +41,17 @@ from .package import package, package_serve
 
 SESSION_FILENAME = '.kinfer-session.json'
 SERVE_QUEUE_WAIT = 10
+DEFAULT_SERVE_MAX_RETRIES = 20
+
+CLOUDFLARE_URL_RE = re.compile(r'^https://[a-z0-9-]+\.trycloudflare\.com$')
+
+
+def validate_tunnel_url(url):
+    """Ensure a tunnel_ready URL matches an allowed Cloudflare Quick Tunnel endpoint."""
+    candidate = str(url or '').strip().rstrip('/')
+    if CLOUDFLARE_URL_RE.match(candidate):
+        return candidate
+    raise ValueError(f'Rejected unexpected Cloudflare tunnel URL: {candidate!r}')
 
 
 def call_kaggle(account, arguments, timeout=120, stop_when=None):
@@ -62,7 +82,7 @@ def get_status(job):
 
 
 def parse_tunnel_ready(log_text):
-    """Extract the most recent tunnel_ready event and runtime mode from Kaggle logs."""
+    """Extract the most recent validated tunnel_ready event and runtime mode from Kaggle logs."""
     latest_tunnel = None
     runtime_mode = None
     for line in log_text.splitlines():
@@ -86,7 +106,15 @@ def parse_tunnel_ready(log_text):
         elif kind == 'build_complete':
             runtime_mode = 'sm75_fork_built'
         elif kind == 'tunnel_ready' and evt.get('url'):
-            latest_tunnel = evt
+            try:
+                clean_url = validate_tunnel_url(evt['url'])
+            except ValueError:
+                continue
+            latest_tunnel = {
+                **evt,
+                'url': clean_url,
+                'base_url': clean_url + '/v1',
+            }
     return latest_tunnel, runtime_mode
 
 
@@ -113,11 +141,8 @@ def load_session(root=None):
 
 def _save_session(session, root=None):
     dest = _default_session_file()
-    write_json(dest, session)
-    try:
-        os.chmod(dest, 0o600)
-    except OSError:
-        pass
+    ensure_private_dir(dest.parent)
+    write_private_json(dest, session)
     return dest
 
 
@@ -178,6 +203,7 @@ def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_visio
     base = url.rstrip('/')
     if base.endswith('/v1'):
         base = base[:-3]
+    validate_http_url(base + '/health')
     headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
 
     def _check_health():
@@ -187,12 +213,41 @@ def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_visio
 
     def _check_unauth():
         if not api_key:
-            return None
-        try:
-            request_json(base + '/v1/models', timeout=15)
-            return False
-        except urllib.error.HTTPError as exc:
-            return exc.code in (401, 403)
+            return None, None
+        probes = [
+            ('/v1/models', None, None),
+            ('/v1/chat/completions', {'model': model, 'messages': [{'role': 'user', 'content': 'hi'}], 'max_tokens': 1}, None),
+            ('/v1/messages', {'model': model, 'messages': [{'role': 'user', 'content': 'hi'}], 'max_tokens': 1}, {'anthropic-version': '2023-06-01'}),
+            ('/completion', {'prompt': 'hi', 'n_predict': 1}, None),
+            ('/tokenize', {'content': 'hi'}, None),
+            ('/props', None, None),
+        ]
+
+        def _probe(entry):
+            path, payload, extra_headers = entry
+            try:
+                if extra_headers:
+                    request_json(base + path, payload, timeout=10, headers=extra_headers)
+                else:
+                    request_json(base + path, payload, timeout=10)
+                return path, 'unauthenticated_200', False
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403):
+                    return path, f'rejected_{exc.code}', True
+                if exc.code in (404, 405):
+                    return path, f'absent_{exc.code}', True
+                return path, f'http_{exc.code}', False
+            except Exception as exc:
+                return path, f'error:{type(exc).__name__}', path != '/v1/models'
+
+        route_status = {}
+        all_enforced = True
+        with ThreadPoolExecutor(max_workers=len(probes)) as probe_pool:
+            for path, status_label, ok in probe_pool.map(_probe, probes):
+                route_status[path] = status_label
+                if not ok:
+                    all_enforced = False
+        return all_enforced, route_status
 
     def _check_models():
         resp = request_json(base + '/v1/models', timeout=15, headers=headers)
@@ -203,7 +258,7 @@ def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_visio
         f_auth = pool.submit(_check_unauth)
         f_models = pool.submit(_check_models)
         health, health_ms = f_health.result()
-        auth_rejected = f_auth.result()
+        auth_rejected, auth_routes = f_auth.result()
         model_ids = f_models.result()
 
     body = {
@@ -214,7 +269,7 @@ def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_visio
         'stream': True,
     }
     req = urllib.request.Request(
-        base + '/v1/chat/completions',
+        validate_http_url(base + '/v1/chat/completions'),
         data=json.dumps(body).encode(),
         headers={'Content-Type': 'application/json', 'User-Agent': f'kinfer/{__version__}', **headers},
     )
@@ -250,6 +305,7 @@ def smoke_endpoint(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, run_visio
         'health': health,
         'health_ms': health_ms,
         'auth_enforced': auth_rejected,
+        **({'auth_routes': auth_routes} if auth_routes is not None else {}),
         'models': model_ids,
         'stream_ok': chunks > 0,
         'stream_chunks': chunks,
@@ -299,7 +355,7 @@ def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
                         queue_wait_seconds=SERVE_QUEUE_WAIT, max_retries=0, wait_ready=True,
                         ready_timeout_seconds=900, run_smoke=True, run_vision_smoke=False,
                         progress_cb=None, use_dataset=True, account_infos=None):
-    """Launch a private Kaggle dual-T4 serving session with tunnel + bearer auth."""
+    """Launch a private Kaggle dual-T4 serving session with Cloudflare Quick Tunnel + bearer auth."""
     started = time.monotonic()
     if queue_wait_seconds <= 0 or max_retries < 0:
         raise ValueError('Queue wait must be positive and retry limit must be non-negative')
@@ -310,10 +366,9 @@ def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
     race_accounts = []
     auto_mode = (not account or str(account).lower() == 'auto')
     if auto_mode:
-        preferred = '5' if preset == 'quality' else '1'
         if account_infos is None:
             account_infos = inspect_all_accounts()
-        account = pick_best_account(preferred=preferred, infos=account_infos)
+        account = pick_best_account(preferred=None, infos=account_infos)
         healthy = sorted(
             [i for i in (account_infos or []) if i.get('ok') and (i.get('gpu_remaining_hours') or 0) >= 2.0],
             key=lambda x: (x['account'] == str(account), x.get('gpu_remaining_hours') or -1.0),
@@ -341,230 +396,276 @@ def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
 
     running_handle = None
     running_slug = None
-    with tempfile.TemporaryDirectory(prefix='kinfer-serve-pkg-') as tmpdir:
-        def _push_candidate(cand_acc, cand_owner, slug, title):
-            handle = f'{cand_owner}/{slug}'
-            dest = Path(tmpdir) / f'{cand_acc}-{slug}'
-            cand_ks = []
-            if not use_dataset and use_sm75_fork and not build_sm75_fork and cand_acc in fork_exports:
-                exp = fork_exports[cand_acc]
-                if exp.startswith(cand_owner + '/'):
-                    cand_ks.append(exp)
-            package_serve(
-                root, account=cand_acc, owner=cand_owner, slug=slug, title=title, destination=dest,
-                preset=preset, context=context, served_model_name=served_model_name,
-                api_key=session_key, max_hours=max_hours, qsa_top_blocks=qsa_top_blocks,
-                kernel_sources=cand_ks, build_sm75_fork=build_sm75_fork, use_dataset=use_dataset,
-            )
-            delay = 60
-            while True:
-                push_res = call_kaggle(
-                    cand_acc, ['kernels', 'push', '-p', str(dest), '--accelerator', 'NvidiaTeslaT4'],
-                    timeout=120,
+    loser_cleanup_thread = None
+    loser_cleanup_errors = []
+    try:
+        with tempfile.TemporaryDirectory(prefix='kinfer-serve-pkg-') as tmpdir:
+            def _push_candidate(cand_acc, cand_owner, slug, title):
+                handle = f'{cand_owner}/{slug}'
+                dest = Path(tmpdir) / f'{cand_acc}-{slug}'
+                cand_ks = []
+                if not use_dataset and use_sm75_fork and not build_sm75_fork and cand_acc in fork_exports:
+                    exp = fork_exports[cand_acc]
+                    if exp.startswith(cand_owner + '/'):
+                        cand_ks.append(exp)
+                package_serve(
+                    root, account=cand_acc, owner=cand_owner, slug=slug, title=title, destination=dest,
+                    preset=preset, context=context, served_model_name=served_model_name,
+                    api_key=session_key, max_hours=max_hours, qsa_top_blocks=qsa_top_blocks,
+                    kernel_sources=cand_ks, build_sm75_fork=build_sm75_fork, use_dataset=use_dataset,
                 )
-                if push_res.returncode == 0:
-                    break
-                err_txt = push_res.stdout + push_res.stderr
-                if '429 Client Error' not in err_txt:
-                    raise RuntimeError(f'Kaggle push failed for {handle}:\n{err_txt[-1200:]}')
-                if progress_cb:
-                    progress_cb(f'Kaggle rate limited the push. Retrying in {delay}s...')
-                time.sleep(delay)
-                delay = min(300, delay * 2)
-            omitted = use_dataset and 'not valid dataset sources' in (push_res.stdout + push_res.stderr).lower()
-            return {'account': cand_acc, 'owner': cand_owner, 'slug': slug, 'handle': handle,
-                    'kernel_sources': cand_ks, 'dataset_omitted': omitted}
-
-        for attempt in count(1):
-            suffix = '' if attempt == 1 else f'-r{attempt}'
-            title_suffix = '' if attempt == 1 else f' R{attempt}'
-            slug = base_slug + suffix
-            title = base_title + title_suffix
-            limit = f'/{max_retries}' if max_retries else ''
-            if len(race_accounts) > 1:
-                if progress_cb:
-                    names = ', '.join(f'{a} ({u})' for a, u in race_accounts)
-                    progress_cb(f'Racing accounts {names} for {slug}, attempt {attempt}{limit}...')
-                with ThreadPoolExecutor(max_workers=len(race_accounts)) as pool:
-                    pushed = [fut.result() for fut in [
-                        pool.submit(_push_candidate, a, u, slug, title) for a, u in race_accounts
-                    ]]
-            else:
-                cand_acc, cand_owner = race_accounts[0]
-                if progress_cb:
-                    progress_cb(f'Pushing {cand_owner}/{slug} on account {cand_acc} ({cand_owner}), attempt {attempt}{limit}...')
-                pushed = [_push_candidate(cand_acc, cand_owner, slug, title)]
-
-            if any(p['dataset_omitted'] for p in pushed):
-                use_dataset = False
-                if progress_cb:
-                    progress_cb('Kaggle omitted the dataset. Downloading the model on this worker.')
-
-            deadline = time.monotonic() + queue_wait_seconds
-            winner = None
-            last_statuses = {}
-            try:
+                delay = 60
                 while True:
-                    wait_step = 2 if len(pushed) > 1 else 3
-                    time.sleep(min(wait_step, max(0, deadline - time.monotonic())))
-                    with ThreadPoolExecutor(max_workers=len(pushed)) as pool:
-                        results = list(pool.map(get_status, pushed))
-                    for item, st in zip(pushed, results):
-                        status = (st['status'] or '').split('.')[-1].upper()
-                        last_statuses[item['handle']] = (status, st['raw'])
-                        if status == 'RUNNING' and winner is None:
-                            winner = item
-                    if winner is not None:
+                    push_res = call_kaggle(
+                        cand_acc, ['kernels', 'push', '-p', str(dest), '--accelerator', 'NvidiaTeslaT4'],
+                        timeout=120,
+                    )
+                    if push_res.returncode == 0:
                         break
-                    terminal = [
-                        (item['handle'], st['raw']) for item, st in zip(pushed, results)
-                        if (st['status'] or '').split('.')[-1].upper() in ('COMPLETE', 'ERROR', 'CANCELLED', 'CANCELED')
-                    ]
-                    if len(terminal) == len(pushed):
-                        raise RuntimeError(f"Serving kernel {terminal[0][0]} stopped: {terminal[0][1]}")
-                    if time.monotonic() >= deadline:
-                        if all(s != 'QUEUED' for s, _ in last_statuses.values()):
-                            h0, (_, r0) = next(iter(last_statuses.items()))
-                            raise RuntimeError(f'Could not confirm {h0} is queued: {r0}')
-                        break
-            except KeyboardInterrupt:
-                for item in pushed:
-                    if (get_status(item)['status'] or '').split('.')[-1].upper() == 'QUEUED':
-                        _delete_queued(item['account'], item['handle'])
-                raise
+                    err_txt = push_res.stdout + push_res.stderr
+                    if '429 Client Error' not in err_txt:
+                        raise RuntimeError(f'Kaggle push failed for {handle}:\n{err_txt[-1200:]}')
+                    if progress_cb:
+                        progress_cb(f'Kaggle rate limited the push. Retrying in {delay}s...')
+                    time.sleep(delay)
+                    delay = min(300, delay * 2)
+                omitted = use_dataset and 'not valid dataset sources' in (push_res.stdout + push_res.stderr).lower()
+                return {'account': cand_acc, 'owner': cand_owner, 'slug': slug, 'handle': handle,
+                        'kernel_sources': cand_ks, 'dataset_omitted': omitted}
 
-            if winner is not None:
-                losers = [item for item in pushed if item is not winner]
-                if losers:
-                    def _cleanup_losers(items):
-                        for item in items:
-                            try:
-                                _delete_queued(item['account'], item['handle'])
-                            except Exception:
-                                pass
-                    threading.Thread(target=_cleanup_losers, args=(losers,), daemon=True).start()
-                account = winner['account']
-                owner = winner['owner']
-                running_handle = winner['handle']
-                running_slug = winner['slug']
-                kernel_sources = winner['kernel_sources']
-                job = winner
+            for attempt in count(1):
+                suffix = '' if attempt == 1 else f'-r{attempt}'
+                title_suffix = '' if attempt == 1 else f' R{attempt}'
+                slug = base_slug + suffix
+                title = base_title + title_suffix
+                limit = f'/{max_retries}' if max_retries else ''
+                if len(race_accounts) > 1:
+                    if progress_cb:
+                        names = ', '.join(f'{a} ({u})' for a, u in race_accounts)
+                        progress_cb(f'Racing accounts {names} for {slug}, attempt {attempt}{limit}...')
+                    with ThreadPoolExecutor(max_workers=len(race_accounts)) as pool:
+                        futs = [pool.submit(_push_candidate, a, u, slug, title) for a, u in race_accounts]
+                        pushed = [fut.result() for fut in futs]
+                else:
+                    cand_acc, cand_owner = race_accounts[0]
+                    if progress_cb:
+                        progress_cb(f'Pushing {cand_owner}/{slug} on account {cand_acc} ({cand_owner}), attempt {attempt}{limit}...')
+                    pushed = [_push_candidate(cand_acc, cand_owner, slug, title)]
+
+                if any(p['dataset_omitted'] for p in pushed):
+                    use_dataset = False
+                    if progress_cb:
+                        progress_cb('Kaggle omitted the dataset. Downloading the model on this worker.')
+
+                deadline = time.monotonic() + queue_wait_seconds
+                winner = None
+                last_statuses = {}
+                try:
+                    while True:
+                        wait_step = 2 if len(pushed) > 1 else 3
+                        time.sleep(min(wait_step, max(0, deadline - time.monotonic())))
+                        with ThreadPoolExecutor(max_workers=len(pushed)) as pool:
+                            results = list(pool.map(get_status, pushed))
+                        for item, st in zip(pushed, results):
+                            status = (st['status'] or '').split('.')[-1].upper()
+                            last_statuses[item['handle']] = (status, st['raw'])
+                            if status == 'RUNNING' and winner is None:
+                                winner = item
+                        if winner is not None:
+                            break
+                        terminal = [
+                            (item['handle'], st['raw']) for item, st in zip(pushed, results)
+                            if (st['status'] or '').split('.')[-1].upper() in ('COMPLETE', 'ERROR', 'CANCELLED', 'CANCELED')
+                        ]
+                        if len(terminal) == len(pushed):
+                            raise RuntimeError(f"Serving kernel {terminal[0][0]} stopped: {terminal[0][1]}")
+                        if time.monotonic() >= deadline:
+                            if all(s != 'QUEUED' for s, _ in last_statuses.values()):
+                                h0, (_, r0) = next(iter(last_statuses.items()))
+                                raise RuntimeError(f'Could not confirm {h0} is queued: {r0}')
+                            break
+                except KeyboardInterrupt:
+                    for item in pushed:
+                        if (get_status(item)['status'] or '').split('.')[-1].upper() == 'QUEUED':
+                            _delete_queued(item['account'], item['handle'])
+                    raise
+
+                if winner is not None:
+                    losers = [item for item in pushed if item is not winner]
+                    if losers:
+                        def _cleanup_losers(items):
+                            for item in items:
+                                try:
+                                    _delete_queued(item['account'], item['handle'])
+                                except Exception as exc:
+                                    loser_cleanup_errors.append((item['handle'], str(exc)))
+                        loser_cleanup_thread = threading.Thread(target=_cleanup_losers, args=(losers,))
+                        loser_cleanup_thread.start()
+                    account = winner['account']
+                    owner = winner['owner']
+                    running_handle = winner['handle']
+                    running_slug = winner['slug']
+                    kernel_sources = winner['kernel_sources']
+                    job = winner
+                    break
+
+                with ThreadPoolExecutor(max_workers=len(pushed)) as pool:
+                    list(pool.map(lambda it: _delete_queued(it['account'], it['handle']), pushed))
+                if max_retries and attempt >= max_retries:
+                    raise TimeoutError(f"{pushed[0]['handle']} remained queued after {attempt} attempts")
+                if progress_cb:
+                    progress_cb(f"{pushed[0]['handle']} stayed QUEUED. Deleted and retrying...")
+
+        session = {
+            'account': account,
+            'owner': owner,
+            'slug': running_slug,
+            'attempts': attempt,
+            'running_s': round(time.monotonic() - started, 3),
+            'handle': running_handle,
+            'preset': preset,
+            'context': context,
+            'model': served_model_name,
+            'qsa_top_blocks': qsa_top_blocks,
+            'kernel_sources': kernel_sources,
+            'dataset': protocol['serve_dataset'] if use_dataset else None,
+            'api_key': session_key,
+            'started_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+            'url': None,
+            'base_url': None,
+            'runtime': None,
+        }
+        session_path = _save_session(session, root)
+        if progress_cb:
+            progress_cb(f'{running_handle} is RUNNING. Waiting for model load and HTTPS tunnel...')
+
+        if not wait_ready:
+            session['session_file'] = str(session_path)
+            return session
+
+        deadline = time.monotonic() + ready_timeout_seconds
+        tunnel_evt = None
+        runtime_mode = None
+        next_status = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            poll_start = time.monotonic()
+            slice_timeout = min(20, max(5, int(deadline - time.monotonic())))
+            if call_kaggle is _DEFAULT_CALL_KAGGLE:
+                log_res = call_kaggle(
+                    account, ['kernels', 'logs', '--follow', running_handle],
+                    timeout=slice_timeout,
+                    stop_when=lambda line: parse_tunnel_ready(line)[0] is not None,
+                )
+            else:
+                log_res = call_kaggle(account, ['kernels', 'logs', '--follow', running_handle], timeout=slice_timeout)
+            tunnel_evt, runtime_mode = parse_tunnel_ready(log_res.stdout + '\n' + log_res.stderr)
+            if tunnel_evt:
                 break
+            # Some Kaggle CLI versions exit immediately when the log stream is not ready.
+            time.sleep(max(0, 2 - (time.monotonic() - poll_start)))
+            if time.monotonic() < next_status:
+                continue
+            next_status = time.monotonic() + 20
+            st = get_status(job)
+            if st['status'] and any(x in st['status'].upper() for x in ('COMPLETE', 'ERROR', 'CANCEL')):
+                log_res = call_kaggle(account, ['kernels', 'logs', running_handle], timeout=30)
+                raise RuntimeError(f"Serving kernel {running_handle} exited ({st['status']}):\n{(log_res.stdout + log_res.stderr)[-2500:]}")
+        if not tunnel_evt:
+            raise TimeoutError(f'Timed out after {ready_timeout_seconds}s waiting for tunnel_ready on {running_handle}')
 
-            with ThreadPoolExecutor(max_workers=len(pushed)) as pool:
-                list(pool.map(lambda it: _delete_queued(it['account'], it['handle']), pushed))
-            if max_retries and attempt >= max_retries:
-                raise TimeoutError(f"{pushed[0]['handle']} remained queued after {attempt} attempts")
+        session['tunnel_s'] = round(time.monotonic() - started, 3)
+        session['url'] = tunnel_evt['url']
+        session['base_url'] = tunnel_evt['base_url']
+        session['runtime'] = runtime_mode or ('sm75_fork' if kernel_sources else 'prebuilt')
+        _save_session(session, root)
+
+        if run_smoke:
             if progress_cb:
-                progress_cb(f"{pushed[0]['handle']} stayed QUEUED. Deleted and retrying...")
-
-    session = {
-        'account': account,
-        'owner': owner,
-        'slug': running_slug,
-        'attempts': attempt,
-        'running_s': round(time.monotonic() - started, 3),
-        'handle': running_handle,
-        'preset': preset,
-        'context': context,
-        'model': served_model_name,
-        'qsa_top_blocks': qsa_top_blocks,
-        'kernel_sources': kernel_sources,
-        'dataset': protocol['serve_dataset'] if use_dataset else None,
-        'api_key': session_key,
-        'started_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-        'url': None,
-        'base_url': None,
-        'runtime': None,
-    }
-    session_path = _save_session(session, root)
-    if progress_cb:
-        progress_cb(f'{running_handle} is RUNNING. Waiting for model load and HTTPS tunnel...')
-
-    if not wait_ready:
+                progress_cb(f"Tunnel live at {session['base_url']}. Running remote smoke check...")
+            smoke_err = None
+            for _ in range(5):
+                try:
+                    session['smoke'] = smoke_endpoint(
+                        session['url'], api_key=session_key, model=served_model_name,
+                        run_vision=run_vision_smoke, launch_start=started,
+                    )
+                    smoke_err = None
+                    break
+                except Exception as exc:
+                    smoke_err = str(exc)
+                    time.sleep(4)
+            if smoke_err:
+                session['smoke_error'] = smoke_err
+            _save_session(session, root)
         session['session_file'] = str(session_path)
         return session
+    finally:
+        if loser_cleanup_thread is not None:
+            loser_cleanup_thread.join(timeout=15)
+            if loser_cleanup_errors and progress_cb:
+                for handle, msg in loser_cleanup_errors:
+                    progress_cb(f'Warning: failed to delete queued runner-up kernel {handle}: {msg}')
 
-    deadline = time.monotonic() + ready_timeout_seconds
-    tunnel_evt = None
-    runtime_mode = None
-    next_status = time.monotonic() + 20
-    while time.monotonic() < deadline:
-        poll_start = time.monotonic()
-        slice_timeout = min(20, max(5, int(deadline - time.monotonic())))
-        if call_kaggle is _DEFAULT_CALL_KAGGLE:
-            log_res = call_kaggle(
-                account, ['kernels', 'logs', '--follow', running_handle],
-                timeout=slice_timeout,
-                stop_when=lambda line: '"tunnel_ready"' in line and '"url"' in line,
-            )
-        else:
-            log_res = call_kaggle(account, ['kernels', 'logs', '--follow', running_handle], timeout=slice_timeout)
-        tunnel_evt, runtime_mode = parse_tunnel_ready(log_res.stdout + '\n' + log_res.stderr)
-        if tunnel_evt:
-            break
-        # Some Kaggle CLI versions exit immediately when the log stream is not ready.
-        time.sleep(max(0, 2 - (time.monotonic() - poll_start)))
-        if time.monotonic() < next_status:
-            continue
-        next_status = time.monotonic() + 20
-        st = get_status(job)
-        if st['status'] and any(x in st['status'].upper() for x in ('COMPLETE', 'ERROR', 'CANCEL')):
-            log_res = call_kaggle(account, ['kernels', 'logs', running_handle], timeout=30)
-            raise RuntimeError(f"Serving kernel {running_handle} exited ({st['status']}):\n{(log_res.stdout + log_res.stderr)[-2500:]}")
-    if not tunnel_evt:
-        raise TimeoutError(f'Timed out after {ready_timeout_seconds}s waiting for tunnel_ready on {running_handle}')
 
-    session['tunnel_s'] = round(time.monotonic() - started, 3)
-    session['url'] = tunnel_evt['url']
-    session['base_url'] = tunnel_evt['base_url']
-    session['runtime'] = runtime_mode or ('sm75_fork' if kernel_sources else 'prebuilt')
-    _save_session(session, root)
+def _clear_session_files(root=None):
+    session_file_path(root).unlink(missing_ok=True)
+    local_legacy = (Path(root) / SESSION_FILENAME) if root else Path(SESSION_FILENAME)
+    if local_legacy.exists():
+        local_legacy.unlink(missing_ok=True)
 
-    if run_smoke:
-        if progress_cb:
-            progress_cb(f"Tunnel live at {session['base_url']}. Running remote smoke check...")
-        smoke_err = None
-        for _ in range(5):
-            try:
-                session['smoke'] = smoke_endpoint(
-                    session['url'], api_key=session_key, model=served_model_name,
-                    run_vision=run_vision_smoke, launch_start=started,
-                )
-                smoke_err = None
-                break
-            except Exception as exc:
-                smoke_err = str(exc)
-                time.sleep(4)
-        if smoke_err:
-            session['smoke_error'] = smoke_err
-        _save_session(session, root)
-    session['session_file'] = str(session_path)
-    return session
+
+def _suspend_clients_safe():
+    try:
+        from .clients import suspend_connected_clients
+        return [item['client'] for item in suspend_connected_clients()]
+    except Exception:
+        return []
 
 
 def stop_kaggle_serve(root=None):
     path = session_file_path(root)
     if not path.exists():
-        return {'stopped': False, 'note': 'No active serving session found'}
+        suspended = _suspend_clients_safe()
+        return {
+            'stopped': False,
+            'note': 'No active serving session found',
+            'suspended_clients': suspended,
+        }
     session = read_json(path)
     res = call_kaggle(session['account'], ['kernels', 'delete', session['handle'], '--yes'], timeout=60)
-    path.unlink(missing_ok=True)
-    local_legacy = (Path(root) / SESSION_FILENAME) if root else Path(SESSION_FILENAME)
-    if local_legacy.exists():
-        local_legacy.unlink(missing_ok=True)
+    combined = (res.stdout + res.stderr).strip()
+    already_gone = bool(re.search(r'\b404\b', combined)) or ('not found' in combined.lower())
+    stopped = (res.returncode == 0) or already_gone
+    suspended = []
+    if stopped:
+        _clear_session_files(root)
+        suspended = _suspend_clients_safe()
     return {
-        'stopped': res.returncode == 0,
+        'stopped': stopped,
         'handle': session['handle'],
         'account': session['account'],
-        'output': (res.stdout + res.stderr).strip()[-400:],
+        'session_retained': not stopped,
+        'output': combined[-400:],
+        'suspended_clients': suspended,
     }
+
+
+def _worker_is_terminal(status_str):
+    if not status_str:
+        return False
+    upper = str(status_str).upper()
+    return any(tok in upper for tok in ('COMPLETE', 'ERROR', 'CANCEL', 'NOT_FOUND', 'DELETED'))
 
 
 def serve_status_info(root=None):
     session = load_session(root)
     if not session:
-        return {'active': False, 'note': 'No active serving session found'}
+        suspended = _suspend_clients_safe()
+        return {
+            'active': False,
+            'note': 'No active serving session found',
+            'suspended_clients': suspended,
+        }
     st = get_status(session)
     live = None
     if session.get('url'):
@@ -572,6 +673,32 @@ def serve_status_info(root=None):
             live = request_json(session['url'] + '/health', timeout=10)
         except Exception as exc:
             live = {'error': str(exc)}
+    worker = st.get('status')
+    raw_status = (st.get('raw') or '').lower()
+    kernel_gone = (
+        _worker_is_terminal(worker)
+        or (st.get('returncode', 0) != 0 and (bool(re.search(r'\b404\b', raw_status)) or 'not found' in raw_status))
+    )
+    dead_tunnel = (
+        bool(session.get('url'))
+        and st.get('returncode', 0) == 0
+        and bool(worker)
+        and 'RUNNING' not in str(worker).upper()
+        and isinstance(live, dict)
+        and 'error' in live
+    )
+    if kernel_gone or dead_tunnel:
+        _clear_session_files(root)
+        suspended = _suspend_clients_safe()
+        return {
+            'active': False,
+            'expired': True,
+            'handle': session['handle'],
+            'account': session['account'],
+            'worker_status': worker,
+            'note': f"Server {session['handle']} is no longer running ({worker or 'stopped'})",
+            'suspended_clients': suspended,
+        }
     return {
         'active': True,
         'handle': session['handle'],
@@ -580,7 +707,7 @@ def serve_status_info(root=None):
         'context': session['context'],
         'runtime': session.get('runtime'),
         'base_url': session.get('base_url'),
-        'worker_status': st['status'],
+        'worker_status': worker,
         'health': live,
         'session_file': str(session_file_path(root)),
     }
@@ -595,7 +722,7 @@ def main():
     p.add_argument('--job', default='all')
     p.add_argument('--root', type=Path, default=None)
     p.add_argument('--queue-wait', type=int)
-    p.add_argument('--max-retries', type=int, help='Serve attempts (0 retries indefinitely)')
+    p.add_argument('--max-retries', type=int, help=f'Serve attempts (default {DEFAULT_SERVE_MAX_RETRIES}; 0 retries indefinitely)')
     p.add_argument('--start-attempt', type=int, default=1)
     p.add_argument('--preset', choices=['quality', 'fast'], default='fast')
     p.add_argument('--account', default='auto', help='Kaggle account number or auto (highest GPU quota)')
@@ -623,7 +750,7 @@ def main():
             max_hours=args.max_hours, qsa_top_blocks=args.qsa_top_blocks,
             use_dataset=not args.no_dataset, use_sm75_fork=not args.no_sm75_fork, build_sm75_fork=args.build_sm75_fork,
             queue_wait_seconds=SERVE_QUEUE_WAIT if args.queue_wait is None else args.queue_wait,
-            max_retries=args.max_retries or 0,
+            max_retries=DEFAULT_SERVE_MAX_RETRIES if args.max_retries is None else args.max_retries,
             wait_ready=not args.no_wait, ready_timeout_seconds=args.ready_timeout,
             run_smoke=not args.no_smoke, run_vision_smoke=args.vision,
         )

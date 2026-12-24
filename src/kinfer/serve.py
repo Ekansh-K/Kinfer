@@ -17,13 +17,16 @@ import time
 from .common import (
     DEFAULT_SERVED_MODEL_NAME,
     config_path,
+    default_cache_dir,
     enforce_context,
     enforce_sm75_kv,
+    ensure_private_dir,
     event,
     read_json,
     redact_args,
     sha256_file,
     write_json,
+    write_private_text,
 )
 from .engines import attach_dflash2_q8_0, build_engine, create_server, download_model_bundle, environment
 from .tunnel import CloudflareTunnel
@@ -275,7 +278,7 @@ def _prefetch_bundle(bundle, marker=None, cancel=None, workers=80, chunk=8 << 20
 def main(*, kaggle=False):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--preset', choices=sorted(PRESETS), default='quality',
-                   help='quality (UD-Q4_K_M + DFlash2 d7, 85.0% quality, 114-123 tps) or fast (GSQ-RCO-IQ2_S + DFlash2 d7, 81.3% quality, 126-138 tps)')
+                   help='quality (UD-Q4_K_M + DFlash2 d7, +4.6%% higher quality than fast, 114-123 tps) or fast (GSQ-RCO-IQ2_S + DFlash2 d7, ~11%% faster than quality, 126-138 tps)')
     p.add_argument('--model', help='Override model key from configs/models.json')
     p.add_argument('--root', type=Path, default=None, help='Optional repo root override for configs')
     p.add_argument('--context', type=int, default=65536)
@@ -298,24 +301,33 @@ def main(*, kaggle=False):
     p.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME,
                    help=f'OpenAI API model name (default {DEFAULT_SERVED_MODEL_NAME})')
     p.add_argument('--api-key', default=None, help='Bearer/x-api-key required for /v1/* requests (or KINFER_API_KEY env)')
-    p.add_argument('--cors', action='store_true', help='Send permissive CORS headers')
-    p.add_argument('--tunnel', action='store_true', help='Expose the server over HTTPS via a Cloudflare Quick Tunnel')
+    p.add_argument('--cors', action='store_true', help='Send permissive CORS headers (opt-in for browser UIs)')
+    p.add_argument('--tunnel', action='store_true', help='Expose the server via Cloudflare Quick Tunnel')
     p.add_argument('--max-hours', type=float, default=0.0, help='Optional graceful shutdown timer in hours (e.g. 8.5 on Kaggle)')
     p.add_argument('--build-sm75-fork', action='store_true', help='Build our patched SM75 NInfer v3 fork from source if not prebuilt')
-    p.add_argument('--scratch', type=Path, default=Path('/tmp/kinfer-serve'))
-    p.add_argument('--output', type=Path, default=Path('/tmp/kinfer-serve-out'))
+    p.add_argument('--scratch', type=Path, default=None)
+    p.add_argument('--output', type=Path, default=None)
     p.add_argument('--binary', type=Path)
     p.add_argument('--dataset', action='store_true', help='Use the mounted Kaggle serving dataset')
     p.add_argument('--verify-mounted', action='store_true', help='Run full SHA-256 verification on mounted Kaggle dataset files')
     p.add_argument('--dry-run', action='store_true')
     args = p.parse_args()
 
-    api_key = args.api_key or os.environ.get('KINFER_API_KEY')
+    if args.scratch is None:
+        args.scratch = Path('/tmp/kinfer-serve') if kaggle else ensure_private_dir(default_cache_dir() / 'serve')
+    if args.output is None:
+        args.output = Path('/kaggle/working/kinfer-serve-out') if kaggle else ensure_private_dir(default_cache_dir() / 'serve-out')
+
+    tunnel_enabled = bool(args.tunnel)
+    non_loopback = str(args.host).strip().lower() not in ('127.0.0.1', 'localhost', '::1')
+
+    env_api_key = os.environ.pop('KINFER_API_KEY', None)
+    api_key = args.api_key or env_api_key
     generated_key = False
-    if args.tunnel and not api_key and not args.dry_run:
+    if (tunnel_enabled or non_loopback) and not api_key and not args.dry_run:
         api_key = f'sk-kinfer-{secrets.token_urlsafe(24)}'
         generated_key = True
-    cors = bool(args.cors or args.tunnel)
+    cors = bool(args.cors)
 
     engine, spec, profile, protocol = resolve(
         args.root, preset=args.preset, model_id=args.model, context=args.context,
@@ -357,7 +369,7 @@ def main(*, kaggle=False):
         safe_profile = {k: ('***' if k == 'api_key' and v else v) for k, v in profile.items()}
         print(json.dumps({
             'engine': engine, 'preset': args.preset, 'model': args.model or PRESETS[args.preset]['model'],
-            'attach_dflash2_q8_0': needs_dflash2_attach and not args.dataset, 'tunnel': bool(args.tunnel),
+            'attach_dflash2_q8_0': needs_dflash2_attach and not args.dataset, 'tunnel': tunnel_enabled,
             'build_sm75_fork': bool(args.build_sm75_fork),
             'profile': safe_profile, 'command': redact_args(server.args),
             'endpoint': server.base + '/v1/chat/completions',
@@ -370,9 +382,9 @@ def main(*, kaggle=False):
         tunnel = None
         connection = None
         pool = None
-        if args.tunnel or mounted or kaggle:
+        if tunnel_enabled or mounted or kaggle:
             pool = ThreadPoolExecutor(max_workers=4)
-            if args.tunnel:
+            if tunnel_enabled:
                 tunnel = CloudflareTunnel(f'http://127.0.0.1:{args.port}', args.scratch, args.output)
                 stack.callback(tunnel.close)
             stack.enter_context(pool)
@@ -409,7 +421,7 @@ def main(*, kaggle=False):
                 event('serve_download_fallback', missing_dataset=args.dataset)
                 packages = [f"huggingface_hub=={protocol['packages']['huggingface_hub']}"]
                 if needs_dflash2_attach:
-                    packages += ['safetensors', 'gguf']
+                    packages += ['safetensors>=0.4,<1', 'gguf>=0.10,<1']
                 subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
                                 *packages], check=True)
             bundle = download_model_bundle(spec, args.scratch, args.output)
@@ -423,7 +435,7 @@ def main(*, kaggle=False):
         safe_profile = {k: ('***' if k == 'api_key' and v else v) for k, v in profile.items()}
         write_json(args.output / 'serving-manifest.json', {
             'engine': engine, 'preset': args.preset, 'profile': safe_profile,
-            'tunnel': bool(args.tunnel), 'auth_required': bool(api_key),
+            'tunnel': tunnel_enabled, 'auth_required': bool(api_key),
         })
         stopped = threading.Event()
         prev = {s: signal.signal(s, lambda *_: stopped.set()) for s in (signal.SIGINT, signal.SIGTERM)}
@@ -475,7 +487,11 @@ def main(*, kaggle=False):
                   vision=not args.no_vision, auth_required=bool(api_key),
                   endpoint=server.base + '/v1/chat/completions')
             if generated_key:
-                event('generated_api_key_notice', note='Session API key generated; pass --api-key or KINFER_API_KEY to supply your own.')
+                key_notice = {'note': 'Session API key generated; pass --api-key or KINFER_API_KEY to supply your own.'}
+                if not kaggle:
+                    key_file = write_private_text(args.output / 'api-key.txt', api_key + '\n')
+                    key_notice['key_file'] = str(key_file)
+                event('generated_api_key_notice', **key_notice)
             if tunnel:
                 connection.result()
                 tunnel.verify()
@@ -490,6 +506,12 @@ def main(*, kaggle=False):
         finally:
             for s, handler in prev.items():
                 signal.signal(s, handler)
+            if not kaggle:
+                try:
+                    from .clients import suspend_connected_clients
+                    suspend_connected_clients()
+                except Exception:
+                    pass
 
 
 if __name__ == '__main__':

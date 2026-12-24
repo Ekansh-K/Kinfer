@@ -167,6 +167,40 @@ def download_model_bundle(spec, scratch, output):
     return {'model': model_path, 'engram': engram_path, 'mmproj': mmproj_path, 'manifest': manifest}
 
 
+def safe_extract_tar(archive_file, staged_dir, label=None):
+    """Single-pass streaming tar extraction that validates every member before writing."""
+    archive_label = label or Path(archive_file).name
+    staged_dir = Path(staged_dir)
+    staged_dir.mkdir(parents=True, exist_ok=True)
+    staged_resolved = staged_dir.resolve()
+    with tarfile.open(archive_file, 'r:*') as archive:
+        for member in archive:
+            name = member.name
+            if not name or '\x00' in name or name.startswith(('/', '\\')):
+                raise RuntimeError(f'Unexpected archive member in {archive_label}: {name}')
+            rel = Path(name.replace('\\', '/'))
+            if rel.is_absolute() or '..' in rel.parts:
+                raise RuntimeError(f'Unexpected archive member in {archive_label}: {name}')
+            if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                raise RuntimeError(f'Unexpected archive member in {archive_label}: {name}')
+            if not (member.isfile() or member.isdir()):
+                raise RuntimeError(f'Unexpected archive member in {archive_label}: {name}')
+            dest = (staged_dir / rel).resolve()
+            if dest != staged_resolved and staged_resolved not in dest.parents:
+                raise RuntimeError(f'Unexpected archive member in {archive_label}: {name}')
+            if member.isdir():
+                dest.mkdir(parents=True, exist_ok=True)
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            src = archive.extractfile(member)
+            if src is None:
+                raise RuntimeError(f'Unable to extract archive member in {archive_label}: {member.name}')
+            with src, dest.open('wb') as dst:
+                shutil.copyfileobj(src, dst, length=1024 * 1024)
+            if os.name != 'nt':
+                dest.chmod(member.mode & 0o777)
+
+
 def import_runtime_archive(engine, manifest_name, archive_name, binary_relpath, expected_source, scratch, output,
                            inputs=Path('/kaggle/input'), accepted_revisions=None, dataset=None):
     """Import a pre-built SM75 binary archive from attached Kaggle inputs if pinned revision matches."""
@@ -199,44 +233,16 @@ def import_runtime_archive(engine, manifest_name, archive_name, binary_relpath, 
         release = expected_source['sm75_fork']['prebuilt']
         if meta['archive_sha256'] != release['sha256'] or meta['binary_sha256'] != release['binary_sha256']:
             raise RuntimeError('Mounted runtime does not match the pinned SM75 release')
+    if sha256_file(archive_path) != meta['archive_sha256']:
+        raise RuntimeError(f'Imported {engine} runtime archive SHA-256 mismatch')
     scratch = Path(scratch)
     scratch.mkdir(parents=True, exist_ok=True)
 
-    def _fast_extract(archive_file, staged_dir):
-        tar_bin = shutil.which('tar')
-        if os.name != 'nt' and tar_bin:
-            pigz = shutil.which('pigz')
-            cmd = [tar_bin, '-I', pigz, '-xf', str(archive_file), '-C', str(staged_dir)] if pigz else [
-                tar_bin, '-xzf', str(archive_file), '-C', str(staged_dir),
-            ]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-            if res.returncode == 0:
-                staged_resolved = staged_dir.resolve()
-                for item in staged_dir.rglob('*'):
-                    if item.is_symlink() or (item.is_file() and staged_resolved not in item.resolve().parents):
-                        raise RuntimeError(f'Unexpected archive member in {archive_name}: {item}')
-                return
-        with tarfile.open(archive_file) as archive:
-            for member in archive.getmembers():
-                rel = Path(member.name)
-                if not member.isfile() or rel.is_absolute() or '..' in rel.parts:
-                    raise RuntimeError(f'Unexpected archive member in {archive_name}: {member.name}')
-                dest = staged_dir / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with archive.extractfile(member) as src, dest.open('wb') as dst:
-                    shutil.copyfileobj(src, dst)
-                dest.chmod(member.mode & 0o777)
-
     with tempfile.TemporaryDirectory(dir=scratch) as tmp:
         staged = Path(tmp)
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            hash_fut = pool.submit(sha256_file, archive_path)
-            _fast_extract(archive_path, staged)
-            if hash_fut.result() != meta['archive_sha256']:
-                raise RuntimeError(f'Imported {engine} runtime archive SHA-256 mismatch')
+        safe_extract_tar(archive_path, staged, label=archive_name)
         candidate = staged / binary_relpath
-        if sha256_file(candidate) != meta['binary_sha256']:
+        if not candidate.is_file() or sha256_file(candidate) != meta['binary_sha256']:
             raise RuntimeError(f'Imported {engine} binary SHA-256 mismatch')
         for item in staged.rglob('*'):
             if item.is_file():

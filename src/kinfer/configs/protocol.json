@@ -28,10 +28,7 @@
           "sha256": "314681994f0c5388cd0660b369da06e319bd974b540f7c27408cabe3eea8c536",
           "binary_sha256": "55be45a11e6afd1076867f9d6ab612e353f1056bb76cbe50965a39adb6fbe663"
         },
-        "kaggle_exports": {
-          "1": "ekanshkhullar/kinfer-v2-p8-sm75v3-iq2s-j1",
-          "2": "khullarekansh/kinfer-v2-p8-sm75v3-q4km-j1"
-        }
+        "kaggle_exports": {}
       }
     }
   },

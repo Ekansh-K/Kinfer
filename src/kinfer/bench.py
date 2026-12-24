@@ -4,7 +4,7 @@ import json
 import time
 import urllib.request
 
-from .common import DEFAULT_SERVED_MODEL_NAME
+from .common import DEFAULT_SERVED_MODEL_NAME, validate_http_url
 from .measure import detect_repetition_loop, harmonic_mean_tps, mean_accepted_tokens
 
 
@@ -50,7 +50,7 @@ def _run_stream_prompt(base_url, api_key, model, prompt, max_tokens=256, timeout
         'chat_template_kwargs': {'enable_thinking': False, 'reasoning_effort': 'off'},
     }
     req = urllib.request.Request(
-        base + '/v1/chat/completions',
+        validate_http_url(base + '/v1/chat/completions'),
         data=json.dumps(body).encode(),
         headers=headers,
     )

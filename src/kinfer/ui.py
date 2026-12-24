@@ -27,7 +27,6 @@ def _enable_windows_vt():
             return
     except Exception:
         pass
-    os.system('')
 
 
 if os.name == 'nt':

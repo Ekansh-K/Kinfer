@@ -6,10 +6,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
 import signal
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 
@@ -42,9 +44,92 @@ def read_json(path):
 def write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + '.tmp')
+    temporary = path.with_name(f'.{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp')
     temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-    temporary.replace(path)
+    _replace_with_retry(temporary, path)
+
+
+def _is_windows():
+    return os.name == 'nt'
+
+
+def ensure_private_dir(path):
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True)
+    if not _is_windows():
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
+    return path
+
+
+def default_cache_dir():
+    base = os.environ.get('XDG_CACHE_HOME')
+    if base:
+        return Path(base).expanduser() / 'kinfer'
+    if _is_windows():
+        local_app = os.environ.get('LOCALAPPDATA')
+        if local_app:
+            return Path(local_app) / 'kinfer' / 'cache'
+    return Path.home() / '.cache' / 'kinfer'
+
+
+def _replace_with_retry(src, dst):
+    """Atomic replace with bounded retry on Windows for transient AV/editor read locks."""
+    for attempt in range(5):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if not _is_windows() or attempt == 4:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
+def write_private_text(path, text):
+    """Atomically write UTF-8 text creating the file with 0600 permissions before writing bytes."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp')
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, 'O_NOFOLLOW'):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(str(tmp), flags, 0o600)
+    try:
+        if not _is_windows() and hasattr(os, 'fchmod'):
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError:
+                pass
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as fh:
+            fd = -1
+            fh.write(text)
+        _replace_with_retry(tmp, path)
+    except BaseException:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def write_private_json(path, value):
+    return write_private_text(path, json.dumps(value, indent=2, ensure_ascii=False) + '\n')
+
+
+def validate_http_url(url, *, require_https=False):
+    parsed = urllib.parse.urlparse(str(url or ''))
+    allowed = ('https',) if require_https else ('http', 'https')
+    if parsed.scheme.lower() not in allowed or not parsed.netloc:
+        raise ValueError(f'Invalid or disallowed URL scheme: {url!r}')
+    return str(url)
 
 
 def append_json(path, value):
@@ -175,12 +260,16 @@ def redact_args(args):
     """Return a copy of a CLI argument list with secret flag values replaced by '***'."""
     out = list(args)
     for idx, token in enumerate(out):
-        if token in ('--api-key', '--admin-token') and idx + 1 < len(out):
+        if token in ('--api-key', '--admin-token', '--auth-key') and idx + 1 < len(out):
             out[idx + 1] = '***'
+        elif any(token.startswith(p) for p in ('--api-key=', '--admin-token=', '--auth-key=')):
+            flag, _ = token.split('=', 1)
+            out[idx] = f'{flag}=***'
     return out
 
 
 def request_json(url, body=None, timeout=1800, headers=None):
+    validate_http_url(url)
     payload = None if body is None else json.dumps(body).encode()
     req_headers = {'User-Agent': f'kinfer/{__version__}'}
     if payload is not None:

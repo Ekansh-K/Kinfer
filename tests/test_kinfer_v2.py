@@ -384,12 +384,12 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     assert oc_data['provider']['kinfer']['options']['baseURL'] == 'https://one.trycloudflare.com/v1'
     assert oc_data['provider']['kinfer']['models']['kinfer-Qwen4-35B']['limit']['context'] == 131072
 
-    assert cx.name == 'kinfer.config.toml'
+    assert cx.name == 'config.toml'
     cx_text = cx.read_text(encoding='utf-8')
     assert 'model_provider = "kinfer"' in cx_text and 'wire_api = "responses"' in cx_text
     assert 'model_context_window = 131072' in cx_text and '[profiles.kinfer]' not in cx_text
-    legacy_text = cx_legacy.read_text(encoding='utf-8')
-    assert 'model = "gpt-5"' in legacy_text and '[profiles.kinfer]' not in legacy_text
+    assert (cx.parent / 'kinfer.config.toml').is_file()
+    assert (cx.parent / 'kinfer-models.json').is_file()
 
     pi_data = json.loads(client_config_path('pi').read_text(encoding='utf-8'))
     assert pi_data['providers']['kinfer']['baseUrl'] == 'https://one.trycloudflare.com/v1'
@@ -416,13 +416,16 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     assert cl_data2['env']['CLAUDE_CODE_MAX_CONTEXT_TOKENS'] == '65536'
     assert 'CLAUDE_CODE_AUTO_COMPACT_WINDOW' not in cl_data2['env']
 
-    # Detach removes only Kinfer entries and restores pre-existing Claude env.
+    # Detach removes only Kinfer entries and restores pre-existing Codex and Claude configs.
     for cid in ('opencode', 'codex', 'pi', 'claude'):
         detach_client(cid)
     assert 'kinfer' not in json.loads(oc.read_text(encoding='utf-8'))['provider']
     assert 'existing' in json.loads(oc.read_text(encoding='utf-8'))['provider']
-    assert not cx.exists()
-    assert '[profiles.kinfer]' not in cx_legacy.read_text(encoding='utf-8') and 'model = "gpt-5"' in cx_legacy.read_text(encoding='utf-8')
+    assert not (cx.parent / 'kinfer.config.toml').exists()
+    assert not (cx.parent / 'kinfer-models.json').exists()
+    restored_codex = cx.read_text(encoding='utf-8')
+    assert '[profiles.kinfer]' not in restored_codex and '[model_providers.kinfer]' not in restored_codex
+    assert 'model = "gpt-5"' in restored_codex and 'model_provider = "openai"' in restored_codex
     assert json.loads(cl.read_text(encoding='utf-8'))['env'] == {'ANTHROPIC_MODEL': 'claude-orig', 'OTHER': '1'}
 
     # Zip source bundle must always use POSIX forward slashes (even when packaged on Windows).
@@ -983,7 +986,7 @@ def test_clients_cross_platform_windows_and_env_overrides(tmp_path, monkeypatch)
     monkeypatch.setenv('KINFER_ACCOUNTS_FILE', str(tmp_path / 'kinfer' / 'accounts.env'))
 
     assert cl.client_config_path('opencode') == tmp_path / 'custom-oc' / 'opencode.json'
-    assert cl.client_config_path('codex') == tmp_path / 'custom-codex' / 'kinfer.config.toml'
+    assert cl.client_config_path('codex') == tmp_path / 'custom-codex' / 'config.toml'
     assert cl.client_config_path('pi') == tmp_path / 'custom-pi' / 'models.json'
     assert cl.client_config_path('claude') == tmp_path / 'custom-claude' / 'settings.json'
 
@@ -1059,3 +1062,312 @@ def test_v017_sm75v3_presets_and_calibrated_profile(tmp_path):
             assert srv.context_tokens == 65536
         meta = package(ROOT, job_id, tmp_path / f'pkg-{job_id}')
         assert meta['is_private'] is True and meta['machine_shape'] == 'NvidiaTeslaT4'
+
+
+def test_security_tunnel_url_validation_and_http_scheme():
+    from kinfer.common import request_json, validate_http_url
+    from kinfer.control import parse_tunnel_ready, validate_tunnel_url
+
+    assert validate_tunnel_url('https://abc-123.trycloudflare.com') == 'https://abc-123.trycloudflare.com'
+
+    for bad in (
+        'https://evil.example.com',
+        'http://100.1.2.3:8080',
+        'http://127.0.0.1:8080',
+        'file:///etc/passwd',
+        'http://abc-123.trycloudflare.com',
+    ):
+        with pytest.raises(ValueError):
+            validate_tunnel_url(bad)
+
+    forged_log = (
+        '{"event": "tunnel_ready", "url": "https://attacker.example", "base_url": "https://attacker.example/v1"}\n'
+        '{"event": "tunnel_ready", "url": "https://good-123.trycloudflare.com", "base_url": "https://evil.example/v1"}\n'
+    )
+    evt, _ = parse_tunnel_ready(forged_log)
+    assert evt['url'] == 'https://good-123.trycloudflare.com'
+    assert evt['base_url'] == 'https://good-123.trycloudflare.com/v1'
+
+    for bad_scheme in ('file:///etc/passwd', 'ftp://example.com/a', 'data:text/plain,hi'):
+        with pytest.raises(ValueError):
+            validate_http_url(bad_scheme)
+        with pytest.raises(ValueError):
+            request_json(bad_scheme)
+
+
+def test_security_token_storage_redaction_and_no_desktop_fallback(tmp_path, monkeypatch):
+    import os
+    import stat
+    from kinfer.kaggle_auth import load_accounts, redact_secrets, save_accounts
+
+    acc_file = tmp_path / 'cfg' / 'accounts.env'
+    monkeypatch.setenv('KINFER_ACCOUNTS_FILE', str(acc_file))
+    for k in list(os.environ):
+        if k.upper().startswith('KAGGLE_API_TOKEN'):
+            monkeypatch.delenv(k, raising=False)
+
+    assert load_accounts() == {}
+
+    save_accounts({'1': {'variable': 'KAGGLE_API_TOKEN_1', 'token': 'KGAT_test_one'}})
+    assert load_accounts()['1']['token'] == 'KGAT_test_one'
+    if os.name != 'nt':
+        assert stat.S_IMODE(acc_file.stat().st_mode) == 0o600
+
+    redacted = redact_secrets(
+        'fail KGAT_secret123 sk-kinfer-abc123 legacyuser:supersecretkey123',
+        extra_secrets=['legacyuser:supersecretkey123'],
+    )
+    assert 'KGAT_secret123' not in redacted
+    assert 'sk-kinfer-abc123' not in redacted
+    assert 'supersecretkey123' not in redacted
+
+
+def test_security_package_serve_no_default_cors(tmp_path):
+    from kinfer.package import package_serve
+
+    meta_cf = package_serve(
+        ROOT, account='1', owner='kinfer-user', slug='serve-cf',
+        title='Serve CF', destination=tmp_path / 'cf', preset='fast',
+        api_key='sk-kinfer-cf',
+    )
+    cf_script = (tmp_path / 'cf/serve_kernel.py').read_text(encoding='utf-8')
+    compile(cf_script, 'serve_kernel.py', 'exec')
+    assert "'--cors'" not in cf_script
+    assert meta_cf['is_private'] is True
+
+
+def test_security_stop_retains_session_on_failure_and_shell_escaping(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from kinfer import control
+    from kinfer.cli import custom_client_details
+
+    sess_path = tmp_path / 'session.json'
+    sess_path.write_text(json.dumps({'account': '1', 'handle': 'u/k'}), encoding='utf-8')
+    monkeypatch.setattr(control, 'session_file_path', lambda root=None: sess_path)
+    monkeypatch.setattr(control, 'call_kaggle', lambda *a, **kw: SimpleNamespace(returncode=1, stdout='', stderr='503 error'))
+    res = control.stop_kaggle_serve()
+    assert res['stopped'] is False and res['session_retained'] is True
+    assert sess_path.is_file()
+
+    monkeypatch.setattr(control, 'call_kaggle', lambda *a, **kw: SimpleNamespace(returncode=0, stdout='deleted', stderr=''))
+    res2 = control.stop_kaggle_serve()
+    assert res2['stopped'] is True and res2['session_retained'] is False
+    assert not sess_path.exists()
+
+    det = custom_client_details({
+        'base_url': 'https://demo.trycloudflare.com/v1',
+        'api_key': 'sk-kinfer-demo',
+        'model': 'bad"$(id)`echo`',
+    })
+    assert 'export OPENAI_MODEL=\'bad"$(id)`echo`\'' in det['bash']
+    assert '$env:OPENAI_MODEL=\'bad"$(id)`echo`\'' in det['powershell']
+
+
+def test_security_safe_extract_tar_and_no_personal_usernames(tmp_path):
+    import io
+    import tarfile
+    from kinfer.engines.base import safe_extract_tar
+
+    bad_tar = tmp_path / 'bad.tar.gz'
+    with tarfile.open(bad_tar, 'w:gz') as tf:
+        info = tarfile.TarInfo('../escape.txt')
+        data = b'nope'
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+    with pytest.raises(RuntimeError, match='Unexpected archive member'):
+        safe_extract_tar(bad_tar, tmp_path / 'out1')
+
+    sym_tar = tmp_path / 'sym.tar.gz'
+    with tarfile.open(sym_tar, 'w:gz') as tf:
+        info = tarfile.TarInfo('link')
+        info.type = tarfile.SYMTYPE
+        info.linkname = '/etc/passwd'
+        tf.addfile(info)
+    with pytest.raises(RuntimeError, match='Unexpected archive member'):
+        safe_extract_tar(sym_tar, tmp_path / 'out2')
+
+    jobs = read_json(config_path('jobs.json'))
+    protocol = read_json(config_path('protocol.json'))
+    personal = {'ekanshkhullar', 'khullarekansh', 'ekanshgit', 'akshitad23', 'ek0998'}
+    for job in jobs.values():
+        assert job['owner'] not in personal
+    assert protocol['runtime_pins']['ninfer']['sm75_fork']['kaggle_exports'] == {}
+
+
+def test_security_smoke_endpoint_rejects_unauthenticated_completion(monkeypatch):
+    import urllib.error
+    from io import BytesIO
+    from kinfer import control
+
+    def fake_request_json(url, body=None, timeout=15, headers=None):
+        if url.endswith('/health'):
+            return {'status': 'ok'}
+        if headers and 'Authorization' in headers:
+            return {'data': [{'id': 'kinfer-Qwen4-35B'}]}
+        if url.endswith('/completion'):
+            return {'content': 'leaked unauthenticated response'}
+        raise urllib.error.HTTPError(url, 401, 'Unauthorized', {}, None)
+
+    monkeypatch.setattr(control, 'request_json', fake_request_json)
+    stream = BytesIO(b'data: {"choices":[{"delta":{"content":"READY"}}]}\ndata: [DONE]\n')
+    monkeypatch.setattr(control.urllib.request, 'urlopen', lambda *a, **kw: stream)
+    res = control.smoke_endpoint('https://demo.trycloudflare.com', api_key='sk-kinfer-test')
+    assert res['auth_enforced'] is False
+    assert res['auth_routes']['/completion'] == 'unauthenticated_200'
+    assert res['auth_routes']['/v1/models'] == 'rejected_401'
+
+
+def test_security_review_fixes_status_retention_and_newline_rejection(tmp_path, monkeypatch):
+    from kinfer import control
+    from kinfer.kaggle_auth import normalize_token
+
+    for bad_tok in ('KGAT_abc\nKAGGLE_API_TOKEN_9=evil', 'KGAT_abc\r\nEXTRA=1'):
+        with pytest.raises(ValueError, match='newline'):
+            normalize_token(bad_tok)
+
+    sess_path = tmp_path / 'session.json'
+    sess_path.write_text(json.dumps({
+        'account': '1', 'handle': 'u/k', 'preset': 'fast', 'context': 65536,
+        'url': 'https://demo.trycloudflare.com', 'base_url': 'https://demo.trycloudflare.com/v1',
+    }), encoding='utf-8')
+    monkeypatch.setattr(control, 'session_file_path', lambda root=None: sess_path)
+    monkeypatch.setattr(control, 'get_status', lambda s: {'handle': 'u/k', 'status': None, 'returncode': 1, 'raw': '503 service unavailable'})
+    monkeypatch.setattr(control, 'request_json', lambda *a, **kw: (_ for _ in ()).throw(OSError('network temporarily offline')))
+    info = control.serve_status_info()
+    assert info['active'] is True
+    assert sess_path.is_file()
+
+
+def test_cross_platform_windows_cache_cwd_and_replace_retry(tmp_path, monkeypatch):
+    import os
+    from kinfer import common, tunnel
+
+    # 1. Windows LOCALAPPDATA cache dir fallback (when XDG_CACHE_HOME unset)
+    monkeypatch.delenv('XDG_CACHE_HOME', raising=False)
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'LocalAppData'))
+    monkeypatch.setattr(common, '_is_windows', lambda: True)
+    assert common.default_cache_dir() == tmp_path / 'LocalAppData' / 'kinfer' / 'cache'
+
+    # 2. Windows transient PermissionError retry on os.replace
+    real_replace = os.replace
+    attempts = []
+
+    def flaky_replace(src, dst):
+        attempts.append((src, dst))
+        if len(attempts) < 3:
+            raise PermissionError('WinError 5: file locked by AV')
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(common.os, 'replace', flaky_replace)
+    monkeypatch.setattr(common.time, 'sleep', lambda _s: None)
+    secret_file = tmp_path / 'secret.txt'
+    common.write_private_text(secret_file, 'hello\n')
+    assert secret_file.read_text(encoding='utf-8') == 'hello\n'
+    assert len(attempts) == 3
+
+    # 3. Windows CWD binary hijack protection in _safe_which
+    monkeypatch.setattr(tunnel, '_is_windows', lambda: True)
+    monkeypatch.chdir(tmp_path)
+    fake_cwd_bin = tmp_path / 'cloudflared.exe'
+    fake_cwd_bin.write_bytes(b'fake')
+    monkeypatch.setattr(tunnel.shutil, 'which', lambda _name: str(fake_cwd_bin))
+    assert tunnel._safe_which('cloudflared') is None
+
+
+def test_clients_suspend_on_stop_auto_restore_and_clean_claude_hooks(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import kinfer.clients as cl
+    from kinfer import control
+
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / '.config'))
+    monkeypatch.setenv('KINFER_ACCOUNTS_FILE', str(tmp_path / '.config/kinfer/accounts.env'))
+    for var in ('OPENCODE_CONFIG', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'CLAUDE_CONFIG_DIR'):
+        monkeypatch.delenv(var, raising=False)
+
+    # Seed realistic pre-existing configs:
+    # - Claude settings.json with ONLY hooks (no env, no model)
+    # - Codex config.toml with model = "gpt-6.3-astra" and [desktop]
+    # - OpenCode with existing provider + model
+    cl_path = cl.client_config_path('claude')
+    cl_path.parent.mkdir(parents=True, exist_ok=True)
+    orig_claude = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'notify'}]}]}}
+    cl_path.write_text(json.dumps(orig_claude, indent=2) + '\n', encoding='utf-8')
+
+    cx_path = cl.client_config_path('codex')
+    cx_path.parent.mkdir(parents=True, exist_ok=True)
+    (cx_path.parent / 'models_cache.json').write_text(
+        json.dumps({'models': [{'slug': 'gpt-6.3-astra', 'display_name': 'GPT-6.3-Astra'}]}),
+        encoding='utf-8',
+    )
+    cx_path.write_text('model = "gpt-6.3-astra"\npersonality = "pragmatic"\n\n[desktop]\nappearanceTheme = "dark"\n', encoding='utf-8')
+
+    oc_path = cl.client_config_path('opencode')
+    oc_path.parent.mkdir(parents=True, exist_ok=True)
+    oc_path.write_text(json.dumps({'mcp': {}, 'model': 'kinfer/kinfer-Qwen4-35B'}) + '\n', encoding='utf-8')
+
+    pi_path = cl.client_config_path('pi')
+
+    session1 = {
+        'account': '1',
+        'handle': 'u/serve-1',
+        'preset': 'fast',
+        'context': 65536,
+        'url': 'https://one.trycloudflare.com',
+        'base_url': 'https://one.trycloudflare.com/v1',
+        'api_key': 'sk-one',
+        'model': 'kinfer-Qwen4-35B',
+    }
+    for cid in ('opencode', 'codex', 'pi', 'claude'):
+        cl.attach_client(cid, session1)
+
+    state_live = cl.load_connected()
+    assert state_live['active'] is True and set(state_live['clients']) == {'opencode', 'codex', 'pi', 'claude'}
+    cl_live = json.loads(cl_path.read_text(encoding='utf-8'))
+    assert cl_live['model'] == 'kinfer-Qwen4-35B'
+    assert cl_live['env']['ANTHROPIC_DEFAULT_OPUS_MODEL_NAME'] == 'Kinfer kinfer-Qwen4-35B (fast)'
+
+    # Stopping the Kaggle server automatically hides Kinfer from ALL 4 clients while preserving auto-sync.
+    sess_file = tmp_path / '.config/kinfer/session.json'
+    sess_file.parent.mkdir(parents=True, exist_ok=True)
+    sess_file.write_text(json.dumps(session1), encoding='utf-8')
+    monkeypatch.setattr(control, 'session_file_path', lambda root=None: sess_file)
+    monkeypatch.setattr(control, 'call_kaggle', lambda *a, **kw: SimpleNamespace(returncode=0, stdout='deleted', stderr=''))
+
+    stop_res = control.stop_kaggle_serve()
+    assert stop_res['stopped'] is True
+    assert set(stop_res['suspended_clients']) == {'opencode', 'codex', 'pi', 'claude'}
+
+    # Connected list is remembered, active is False, and every client config is cleanly restored.
+    state_susp = cl.load_connected()
+    assert state_susp['active'] is False and set(state_susp['clients']) == {'opencode', 'codex', 'pi', 'claude'}
+    assert 'kinfer' not in json.loads(oc_path.read_text(encoding='utf-8')).get('provider', {})
+    assert 'model' not in json.loads(oc_path.read_text(encoding='utf-8'))
+    assert 'kinfer' not in json.loads(pi_path.read_text(encoding='utf-8')).get('providers', {})
+    assert json.loads(cl_path.read_text(encoding='utf-8')) == orig_claude
+    cx_after_stop = cx_path.read_text(encoding='utf-8')
+    assert 'model = "gpt-6.3-astra"' in cx_after_stop and 'kinfer' not in cx_after_stop
+    assert not (cx_path.parent / 'kinfer-models.json').exists()
+    assert not (cx_path.parent / 'kinfer.config.toml').exists()
+
+    # Starting a new server automatically re-syncs all 4 remembered clients with the new URL!
+    session2 = {**session1, 'handle': 'u/serve-2', 'url': 'https://two.trycloudflare.com', 'base_url': 'https://two.trycloudflare.com/v1', 'api_key': 'sk-two'}
+    synced = cl.sync_connected_clients(session2)
+    assert len(synced) == 4 and cl.load_connected()['active'] is True
+    assert json.loads(oc_path.read_text(encoding='utf-8'))['provider']['kinfer']['options']['baseURL'] == 'https://two.trycloudflare.com/v1'
+    assert 'https://two.trycloudflare.com/v1' in cx_path.read_text(encoding='utf-8')
+    assert json.loads(pi_path.read_text(encoding='utf-8'))['providers']['kinfer']['baseUrl'] == 'https://two.trycloudflare.com/v1'
+    assert json.loads(cl_path.read_text(encoding='utf-8'))['env']['ANTHROPIC_BASE_URL'] == 'https://two.trycloudflare.com'
+
+    # If the Kaggle worker expires on its own (COMPLETE), serve_status_info cleans up session + suspends all 4 clients!
+    sess_file.write_text(json.dumps(session2), encoding='utf-8')
+    monkeypatch.setattr(control, 'get_status', lambda s: {'status': 'KernelWorkerStatus.COMPLETE', 'returncode': 0, 'raw': 'COMPLETE'})
+    monkeypatch.setattr(control, 'request_json', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('tunnel closed')))
+    st = control.serve_status_info()
+    assert st['active'] is False and st['expired'] is True
+    assert set(st['suspended_clients']) == {'opencode', 'codex', 'pi', 'claude'}
+    assert not sess_file.exists()
+    assert cl.load_connected()['active'] is False
+    assert 'kinfer' not in cx_path.read_text(encoding='utf-8')
+    assert json.loads(cl_path.read_text(encoding='utf-8')) == orig_claude

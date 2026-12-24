@@ -7,25 +7,41 @@ import sys
 import time
 import urllib.request
 
-from .common import event, sha256_file, stable_sample, write_json
+from .common import event, sha256_file, stable_sample, validate_http_url, write_json
 
 
-def _download(url, path):
+IFEVAL_SHA256 = {
+    'evaluation_lib.py': '35decc06000718487f44d7deafa6d3f48a8ec0886281edf40162c0265b7d248c',
+    'instructions.py': '60e086f5342a03ce8e18b64bbcccf86308f523c08aa826707a562150a52f3edf',
+    'instructions_registry.py': 'ec92d72c264f6d906978613085db262356174300370a3fffe6fefd5969ce9cfc',
+    'instructions_util.py': 'a73797261eee5bf447e279d82a2b700b1bdd3cb1193412dbab1270a85832bc6b',
+    'data/input_data.jsonl': '67ffeee0fcb87c317c5b08a2de85557b4a7e96ada6178aa645b4954fe4b53d49',
+}
+
+
+def _download(url, path, expected_sha256=None):
+    validate_http_url(url, require_https=True)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        part = path.with_suffix(path.suffix + '.part')
-        for attempt in range(3):
-            try:
-                with urllib.request.urlopen(url, timeout=30) as resp, part.open('wb') as handle:
-                    shutil.copyfileobj(resp, handle)
-                part.replace(path)
-                break
-            except OSError:
-                part.unlink(missing_ok=True)
-                if attempt == 2:
-                    raise
-                time.sleep(2)
+    if path.exists() and expected_sha256 and sha256_file(path) == expected_sha256:
+        return path
+    part = path.with_suffix(path.suffix + '.part')
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as resp, part.open('wb') as handle:
+                shutil.copyfileobj(resp, handle)
+            if expected_sha256:
+                digest = sha256_file(part)
+                if digest != expected_sha256:
+                    part.unlink(missing_ok=True)
+                    raise RuntimeError(f'SHA-256 mismatch for {path.name}: got {digest}, expected {expected_sha256}')
+            part.replace(path)
+            break
+        except OSError:
+            part.unlink(missing_ok=True)
+            if attempt == 2:
+                raise
+            time.sleep(2)
     return path
 
 
@@ -78,7 +94,7 @@ def prepare(protocol, scratch, output):
                      'instructions_util.py', 'data/input_data.jsonl'):
         url = (f"https://raw.githubusercontent.com/{spec['repo']}/{spec['revision']}/"
                f'instruction_following_eval/{filename}')
-        downloaded = _download(url, directory / filename)
+        downloaded = _download(url, directory / filename, expected_sha256=IFEVAL_SHA256.get(filename))
         hashes['ifeval/' + filename] = sha256_file(downloaded)
     import nltk
     import os

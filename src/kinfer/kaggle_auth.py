@@ -10,13 +10,22 @@ import subprocess
 import sys
 import tempfile
 
-from .common import popen_session_kwargs, terminate_process
+from .common import ensure_private_dir, popen_session_kwargs, terminate_process, write_private_text
 
 
 USER_CONFIG_DIR = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'kinfer'
 DEFAULT_ACCOUNTS_FILE = USER_CONFIG_DIR / 'accounts.env'
 DEFAULT_SESSION_FILE = USER_CONFIG_DIR / 'session.json'
-LEGACY_DESKTOP_ENV = Path.home() / 'Desktop' / '.env'
+
+
+def _unquote_env_value(raw):
+    raw = (raw or '').strip()
+    if raw.startswith(('"', "'")):
+        end = raw.find(raw[0], 1)
+        if end < 0:
+            return ''
+        return raw[1:end]
+    return re.split(r'\s+#', raw, maxsplit=1)[0].strip()
 
 
 def _parse_env_tokens(path):
@@ -29,13 +38,7 @@ def _parse_env_tokens(path):
         if not m:
             continue
         var, num, raw = m.group(1), m.group(2), m.group(3)
-        if raw.startswith(('"', "'")):
-            end = raw.find(raw[0], 1)
-            if end < 0:
-                continue
-            val = raw[1:end]
-        else:
-            val = re.split(r'\s+#', raw, maxsplit=1)[0].strip()
+        val = _unquote_env_value(raw)
         if not val:
             continue
         slot = str(int(num)) if num else '1'
@@ -49,7 +52,7 @@ def accounts_file_path():
 
 
 def load_accounts():
-    """Load configured Kaggle accounts from user config, environment, or local dotenv."""
+    """Load configured Kaggle accounts from user config or environment."""
     primary = accounts_file_path()
     accounts = _parse_env_tokens(primary)
 
@@ -62,31 +65,24 @@ def load_accounts():
             slot = str(int(m.group(1))) if m.group(1) else '1'
             accounts.setdefault(slot, {'variable': key, 'token': val.strip(), 'source': 'env'})
 
-    # Fall back to local Desktop/.env only when no user-configured accounts exist yet.
-    if not accounts and LEGACY_DESKTOP_ENV.is_file():
-        accounts = _parse_env_tokens(LEGACY_DESKTOP_ENV)
     return accounts
+
+
+def _validate_single_line_secret(val, label='Token'):
+    if any(ch in val for ch in ('\r', '\n', '\x00')):
+        raise ValueError(f'{label} must not contain newline or NUL characters')
+    return val
 
 
 def save_accounts(accounts, path=None):
     """Persist numbered Kaggle API tokens to ~/.config/kinfer/accounts.env with 0600 permissions."""
     dest = Path(path) if path else accounts_file_path()
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    lines = ['# Kinfer Kaggle multi-account tokens (chmod 600). Never commit this file.']
+    ensure_private_dir(dest.parent)
+    lines = ['# Kinfer Kaggle API tokens (chmod 600). Never commit this file.']
     for slot in sorted(accounts, key=lambda x: int(x)):
-        token = accounts[slot]['token'].strip()
+        token = _validate_single_line_secret(accounts[slot]['token'].strip(), f'Kaggle token {slot}')
         lines.append(f'KAGGLE_API_TOKEN_{slot}={token}')
-    tmp = dest.with_suffix('.env.tmp')
-    tmp.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    tmp.replace(dest)
-    try:
-        os.chmod(dest, 0o600)
-    except OSError:
-        pass
+    write_private_text(dest, '\n'.join(lines) + '\n')
     return dest
 
 
@@ -119,14 +115,26 @@ def remove_account(slot):
     return slot
 
 
-def redact_secrets(text, accounts=None):
+def redact_secrets(text, accounts=None, extra_secrets=None):
     if not text:
         return text
+    secrets_to_scrub = []
     if accounts:
         for entry in accounts.values():
             tok = entry.get('token')
             if tok:
-                text = text.replace(tok, '[REDACTED]')
+                secrets_to_scrub.append(tok)
+    if extra_secrets:
+        for tok in extra_secrets:
+            if tok:
+                secrets_to_scrub.append(str(tok))
+    for tok in secrets_to_scrub:
+        text = text.replace(tok, '[REDACTED]')
+        if ':' in tok and not tok.startswith(('KGAT_', 'sk-kinfer-')):
+            _, key_part = tok.split(':', 1)
+            key_part = key_part.strip()
+            if len(key_part) >= 8:
+                text = text.replace(key_part, '[REDACTED]')
     text = re.sub(r'\bKGAT_[A-Za-z0-9_-]+', '[REDACTED]', text)
     text = re.sub(r'\bsk-kinfer-[A-Za-z0-9_-]+', '[REDACTED]', text)
     return text
@@ -135,6 +143,7 @@ def redact_secrets(text, accounts=None):
 def normalize_token(raw):
     """Clean a pasted Kaggle token (strips quotes and optional KEY= or export prefixes)."""
     val = (raw or '').strip()
+    _validate_single_line_secret(val, 'Kaggle API token')
     if val.startswith('export '):
         val = val[len('export '):].strip()
     m = re.match(r'^KAGGLE_API_TOKEN(?:_[0-9]+)?\s*=\s*(.+)$', val)
@@ -193,12 +202,13 @@ def find_kaggle_cli():
 def install_kaggle_cli():
     """Install the kaggle CLI (with six, which kaggle>=2 imports) using uv or pip."""
     uv = shutil.which('uv')
+    pkg_specs = ['kaggle>=2.0,<3', 'six>=1.16,<2']
     candidates = []
     if uv:
-        candidates.append([uv, 'pip', 'install', '--python', sys.executable, 'kaggle', 'six'])
-        candidates.append([uv, 'tool', 'install', '--force', '--with', 'six', 'kaggle'])
-    candidates.append([sys.executable, '-m', 'pip', 'install', '--quiet', 'kaggle', 'six'])
-    candidates.append([sys.executable, '-m', 'pip', 'install', '--user', '--quiet', 'kaggle', 'six'])
+        candidates.append([uv, 'pip', 'install', '--python', sys.executable, *pkg_specs])
+        candidates.append([uv, 'tool', 'install', '--force', '--with', 'six>=1.16,<2', 'kaggle>=2.0,<3'])
+    candidates.append([sys.executable, '-m', 'pip', 'install', '--quiet', *pkg_specs])
+    candidates.append([sys.executable, '-m', 'pip', 'install', '--user', '--quiet', *pkg_specs])
 
     last_err = ''
     for cmd in candidates:
@@ -254,7 +264,7 @@ def validate_token(token):
         )
         match = re.search(r'(?im)^\s*-\s*username:\s*(\S+)', res.stdout)
         if res.returncode or not match or match.group(1) == 'None':
-            detail = redact_secrets(res.stderr or res.stdout).strip()[-400:]
+            detail = redact_secrets(res.stderr or res.stdout, extra_secrets=[token]).strip()[-400:]
             raise RuntimeError(f'Kaggle token did not authenticate: {detail}')
         return match.group(1)
 
@@ -343,8 +353,10 @@ def parse_gpu_remaining_hours(quota_stdout):
 
 def inspect_account(slot):
     """Fetch username and live GPU quota for one account."""
+    accounts = load_accounts()
+    token = (accounts.get(str(slot)) or {}).get('token')
     try:
-        username = validate_token(load_accounts()[str(slot)]['token'])
+        username = validate_token(token)
         res = run_kaggle(slot, ['quota'], timeout=45)
         gpu_rem = parse_gpu_remaining_hours(res.stdout)
         return {
@@ -360,7 +372,7 @@ def inspect_account(slot):
             'username': None,
             'ok': False,
             'gpu_remaining_hours': None,
-            'error': redact_secrets(str(exc)),
+            'error': redact_secrets(str(exc), accounts=accounts, extra_secrets=[token] if token else None),
         }
 
 

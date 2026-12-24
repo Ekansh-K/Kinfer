@@ -1,7 +1,7 @@
 {
   "phase2-ninfer-iq4xs": {
     "account": "5",
-    "owner": "ek0998",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p2-ninfer-iq4xs",
     "title": "Kinfer V2 P2 NInfer IQ4XS",
     "mode": "phase2_ninfer_iq4xs",
@@ -12,7 +12,7 @@
   },
   "phase2-ninfer-q4km": {
     "account": "2",
-    "owner": "khullarekansh",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p2-ninfer-q4km-v2",
     "title": "Kinfer V2 P2 NInfer Q4KM V2",
     "mode": "phase2_ninfer_q4km",
@@ -23,7 +23,7 @@
   },
   "phase2-ninfer-iq3s": {
     "account": "3",
-    "owner": "ekanshgit",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p2-ninfer-iq3s",
     "title": "Kinfer V2 P2 NInfer IQ3S",
     "mode": "phase2_ninfer_iq3s_dflash2",
@@ -34,7 +34,7 @@
   },
   "phase3-quality-preset": {
     "account": "1",
-    "owner": "ekanshkhullar",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p3-quality-preset-r2",
     "title": "Kinfer V2 P3 Quality Preset R2",
     "mode": "phase3_quality_preset",
@@ -46,7 +46,7 @@
   },
   "phase3-fast-preset": {
     "account": "5",
-    "owner": "ek0998",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p3-fast-preset-r3",
     "title": "Kinfer V2 P3 Fast Preset R3",
     "mode": "phase3_fast_preset",
@@ -57,7 +57,7 @@
   },
   "phase4-quality-sweep": {
     "account": "1",
-    "owner": "ekanshkhullar",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-quality-sweep-r2",
     "title": "Kinfer V2 P4 Quality Sweep R2",
     "mode": "phase4_quality_sweep",
@@ -69,7 +69,7 @@
   },
   "phase4-quality-q4km-drafter": {
     "account": "2",
-    "owner": "khullarekansh",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-quality-d4k-r5",
     "title": "Kinfer V2 P4 Quality D4K R5",
     "mode": "phase4_quality_q4km_drafter",
@@ -81,7 +81,7 @@
   },
   "phase4-fast-sweep": {
     "account": "3",
-    "owner": "ekanshgit",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-fast-sweep",
     "title": "Kinfer V2 P4 Fast Sweep",
     "mode": "phase4_fast_sweep",
@@ -92,7 +92,7 @@
   },
   "phase4-iq2s-explore": {
     "account": "4",
-    "owner": "akshitad23",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-iq2s-explore",
     "title": "Kinfer V2 P4 IQ2S Explore",
     "mode": "phase4_iq2s_explore",
@@ -103,7 +103,7 @@
   },
   "phase4-sm75-fork": {
     "account": "5",
-    "owner": "ek0998",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-sm75-fork-r2",
     "title": "Kinfer V2 P4 SM75 Fork R2",
     "mode": "phase4_sm75_fork",
@@ -117,7 +117,7 @@
   },
   "phase4-fast-v2": {
     "account": "3",
-    "owner": "ekanshgit",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-fast-v2",
     "title": "Kinfer V2 P4 Fast V2",
     "mode": "phase4_fast_v2",
@@ -128,7 +128,7 @@
   },
   "phase4-quality-v2": {
     "account": "2",
-    "owner": "khullarekansh",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-quality-v2",
     "title": "Kinfer V2 P4 Quality V2",
     "mode": "phase4_quality_v2",
@@ -140,7 +140,7 @@
   },
   "phase4-sm75-fork-v2": {
     "account": "1",
-    "owner": "ekanshkhullar",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-sm75-fork-v2-r2",
     "title": "Kinfer V2 P4 SM75 Fork V2 R2",
     "mode": "phase4_sm75_fork_v2",
@@ -154,7 +154,7 @@
   },
   "phase4-iq2s-v2": {
     "account": "4",
-    "owner": "akshitad23",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-iq2s-v2-r2",
     "title": "Kinfer V2 P4 IQ2S V2 R2",
     "mode": "phase4_iq2s_v2",
@@ -165,7 +165,7 @@
   },
   "phase4-quality-highp": {
     "account": "2",
-    "owner": "khullarekansh",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-quality-highp-r2",
     "title": "Kinfer V2 P4 Quality HighP R2",
     "mode": "phase4_quality_highp",
@@ -177,7 +177,7 @@
   },
   "phase4-fast-highp": {
     "account": "3",
-    "owner": "ekanshgit",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-fast-highp-r2",
     "title": "Kinfer V2 P4 Fast HighP R2",
     "mode": "phase4_fast_highp",
@@ -188,7 +188,7 @@
   },
   "phase4-iq2s-highp": {
     "account": "4",
-    "owner": "akshitad23",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-iq2s-highp-r6",
     "title": "Kinfer V2 P4 IQ2S HighP R6",
     "mode": "phase4_iq2s_highp",
@@ -199,7 +199,7 @@
   },
   "phase4-sm75-quality-final": {
     "account": "5",
-    "owner": "ek0998",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-sm75-quality-final-r2",
     "title": "Kinfer V2 P4 SM75 Quality Final R2",
     "mode": "phase4_sm75_quality_final",
@@ -208,14 +208,14 @@
     "attach_dflash2": true,
     "ninfer_source_revision": "7ca9e879ab27ce3bc2067d202ec1e0bc444c4f18",
     "kernel_sources": [
-      "ek0998/kinfer-v2-p4-sm75-fork-r2"
+      "kinfer-user/kinfer-v2-p4-sm75-fork-r2"
     ],
     "quality": false,
     "vision": true
   },
   "phase4-sm75-iq2s-final": {
     "account": "1",
-    "owner": "ekanshkhullar",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p4-sm75-iq2s-final",
     "title": "Kinfer V2 P4 SM75 IQ2S Final",
     "mode": "phase4_sm75_iq2s_final",
@@ -223,14 +223,14 @@
     "model": "ninfer-iq2s",
     "ninfer_source_revision": "7ca9e879ab27ce3bc2067d202ec1e0bc444c4f18",
     "kernel_sources": [
-      "ekanshkhullar/kinfer-v2-p4-sm75-fork-v2-r2"
+      "kinfer-user/kinfer-v2-p4-sm75-fork-v2-r2"
     ],
     "quality": false,
     "vision": true
   },
   "phase5-quasar-iq2s": {
     "account": "1",
-    "owner": "ekanshkhullar",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p5-quasar-iq2s",
     "title": "Kinfer V2 P5 QUASAR IQ2S",
     "mode": "phase5_quasar_iq2s",
@@ -244,7 +244,7 @@
   },
   "phase5-gsq-q4ks": {
     "account": "2",
-    "owner": "khullarekansh",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p5-gsq-q4ks",
     "title": "Kinfer V2 P5 GSQ Q4KS",
     "mode": "phase5_gsq_q4ks",
@@ -258,7 +258,7 @@
   },
   "phase5-gsq-q3k": {
     "account": "3",
-    "owner": "ekanshgit",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p5-gsq-q3k",
     "title": "Kinfer V2 P5 GSQ Q3K",
     "mode": "phase5_gsq_q3k",
@@ -272,7 +272,7 @@
   },
   "phase5-macaq-3bit": {
     "account": "4",
-    "owner": "akshitad23",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p5-macaq-3bit",
     "title": "Kinfer V2 P5 MACaQ 3bit",
     "mode": "phase5_macaq_3bit",
@@ -287,7 +287,7 @@
   },
   "phase5-nvfp4-hc8": {
     "account": "1",
-    "owner": "ekanshkhullar",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p5-nvfp4-hc8",
     "title": "Kinfer V2 P5 NVFP4 HC8",
     "mode": "phase5_nvfp4_hc8",
@@ -301,7 +301,7 @@
   },
   "phase6-fast-iq2s": {
     "account": "1",
-    "owner": "ekanshkhullar",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p6-fast-iq2s",
     "title": "Kinfer V2 P6 Fast IQ2S",
     "mode": "phase6_fast_iq2s",
@@ -315,7 +315,7 @@
   },
   "phase6-qual-q4km-radix": {
     "account": "2",
-    "owner": "khullarekansh",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p6-qual-q4km-radix",
     "title": "Kinfer V2 P6 Qual Q4KM Radix",
     "mode": "phase6_qual_q4km_radix",
@@ -330,7 +330,7 @@
   },
   "phase6-qual-q4km-oceanz": {
     "account": "3",
-    "owner": "ekanshgit",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p6-qual-q4km-oceanz",
     "title": "Kinfer V2 P6 Qual Q4KM OceanZ",
     "mode": "phase6_qual_q4km_oceanz",
@@ -345,7 +345,7 @@
   },
   "phase6-gsq-q4ks": {
     "account": "4",
-    "owner": "akshitad23",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p6-gsq-q4ks",
     "title": "Kinfer V2 P6 GSQ Q4KS",
     "mode": "phase6_gsq_q4ks",
@@ -359,7 +359,7 @@
   },
   "phase6-nvfp4-hc8": {
     "account": "5",
-    "owner": "ek0998",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p6-nvfp4-hc8",
     "title": "Kinfer V2 P6 NVFP4 HC8",
     "mode": "phase6_nvfp4_hc8",
@@ -373,7 +373,7 @@
   },
   "phase7-sm75-v2-build": {
     "account": "1",
-    "owner": "ekanshkhullar",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p7-sm75-v2-build",
     "title": "Kinfer V2 P7 SM75 V2 Build",
     "mode": "phase7_sm75_v2_build",
@@ -387,7 +387,7 @@
   },
   "phase7-up-iq2s": {
     "account": "2",
-    "owner": "khullarekansh",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p7-up-iq2s",
     "title": "Kinfer V2 P7 Up IQ2S",
     "mode": "phase7_up_iq2s",
@@ -404,7 +404,7 @@
   },
   "phase7-up-nvfp4": {
     "account": "3",
-    "owner": "ekanshgit",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p7-up-nvfp4",
     "title": "Kinfer V2 P7 Up NVFP4",
     "mode": "phase7_up_nvfp4",
@@ -421,7 +421,7 @@
   },
   "phase7-up-q4km": {
     "account": "4",
-    "owner": "akshitad23",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p7-up-q4km",
     "title": "Kinfer V2 P7 Up Q4KM",
     "mode": "phase7_up_q4km",
@@ -439,7 +439,7 @@
   },
   "phase7-v016-q4km-k6": {
     "account": "5",
-    "owner": "ek0998",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p7-v016-q4km-k6",
     "title": "Kinfer V2 P7 V016 Q4KM K6",
     "mode": "phase7_v016_q4km_k6",
@@ -454,7 +454,7 @@
   },
   "phase7-k6-iq2s-qual": {
     "account": "2",
-    "owner": "khullarekansh",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p7-k6-iq2s-qual",
     "title": "Kinfer V2 P7 K6 IQ2S Qual",
     "mode": "phase7_k6_iq2s_qual",
@@ -471,7 +471,7 @@
   },
   "phase7-k6-q4km-qual": {
     "account": "4",
-    "owner": "akshitad23",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p7-k6-q4km-qual",
     "title": "Kinfer V2 P7 K6 Q4KM Qual",
     "mode": "phase7_k6_q4km_qual",
@@ -489,7 +489,7 @@
   },
   "phase7-sm75v2-final-iq2s": {
     "account": "1",
-    "owner": "ekanshkhullar",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p7-sm75v2-final-iq2s",
     "title": "Kinfer V2 P7 SM75V2 Final IQ2S",
     "mode": "phase7_sm75v2_final_iq2s",
@@ -497,14 +497,14 @@
     "model": "ninfer-iq2s",
     "ninfer_source_revision": "40ad853caac3d924583bd7cc202b53d43c5d3b83",
     "kernel_sources": [
-      "ekanshkhullar/kinfer-v2-p7-sm75-v2-build-j1"
+      "kinfer-user/kinfer-v2-p7-sm75-v2-build-j1"
     ],
     "quality": false,
     "vision": true
   },
   "phase7-sm75v2-final-q4km": {
     "account": "1",
-    "owner": "ekanshkhullar",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p7-sm75v2-final-q4km",
     "title": "Kinfer V2 P7 SM75V2 Final Q4KM",
     "mode": "phase7_sm75v2_final_q4km",
@@ -513,14 +513,14 @@
     "attach_dflash2": true,
     "ninfer_source_revision": "40ad853caac3d924583bd7cc202b53d43c5d3b83",
     "kernel_sources": [
-      "ekanshkhullar/kinfer-v2-p7-sm75-v2-build-j1"
+      "kinfer-user/kinfer-v2-p7-sm75-v2-build-j1"
     ],
     "quality": false,
     "vision": true
   },
   "phase8-sm75v3-iq2s": {
     "account": "1",
-    "owner": "ekanshkhullar",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p8-sm75v3-iq2s",
     "title": "Kinfer V2 P8 SM75V3 IQ2S",
     "mode": "phase8_sm75v3_iq2s",
@@ -534,7 +534,7 @@
   },
   "phase8-sm75v3-q4km": {
     "account": "2",
-    "owner": "khullarekansh",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p8-sm75v3-q4km",
     "title": "Kinfer V2 P8 SM75V3 Q4KM",
     "mode": "phase8_sm75v3_q4km",
@@ -549,7 +549,7 @@
   },
   "phase8-sm75v3-mmq-sweep": {
     "account": "3",
-    "owner": "ekanshgit",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p8-sm75v3-mmq-sweep",
     "title": "Kinfer V2 P8 SM75V3 MMQ Sweep",
     "mode": "phase8_sm75v3_mmq_sweep",
@@ -563,7 +563,7 @@
   },
   "phase8-prefix-and-split": {
     "account": "4",
-    "owner": "akshitad23",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p8-prefix-and-split",
     "title": "Kinfer V2 P8 Prefix And Split",
     "mode": "phase8_prefix_and_split",
@@ -580,7 +580,7 @@
   },
   "phase8-sm75v3-extreme": {
     "account": "5",
-    "owner": "ek0998",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p8-sm75v3-extreme",
     "title": "Kinfer V2 P8 SM75V3 Extreme",
     "mode": "phase8_sm75v3_extreme",
@@ -594,7 +594,7 @@
   },
   "phase9-v3-fastcal-iq2s": {
     "account": "1",
-    "owner": "ekanshkhullar",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p9-v3-fastcal-iq2s",
     "title": "Kinfer V2 P9 V3 FastCal IQ2S",
     "mode": "phase9_v3_fastcal_iq2s",
@@ -602,14 +602,14 @@
     "model": "ninfer-iq2s",
     "ninfer_source_revision": "40ad853caac3d924583bd7cc202b53d43c5d3b83",
     "kernel_sources": [
-      "ekanshkhullar/kinfer-v2-p8-sm75v3-iq2s-j1"
+      "kinfer-user/kinfer-v2-p8-sm75v3-iq2s-j1"
     ],
     "quality": false,
     "vision": true
   },
   "phase9-v3-fastcal-q4km": {
     "account": "2",
-    "owner": "khullarekansh",
+    "owner": "kinfer-user",
     "slug": "kinfer-v2-p9-v3-fastcal-q4km",
     "title": "Kinfer V2 P9 V3 FastCal Q4KM",
     "mode": "phase9_v3_fastcal_q4km",
@@ -618,7 +618,7 @@
     "attach_dflash2": true,
     "ninfer_source_revision": "40ad853caac3d924583bd7cc202b53d43c5d3b83",
     "kernel_sources": [
-      "khullarekansh/kinfer-v2-p8-sm75v3-q4km-j1"
+      "kinfer-user/kinfer-v2-p8-sm75v3-q4km-j1"
     ],
     "quality": false,
     "vision": true

@@ -6,13 +6,39 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 
 from ..common import DEFAULT_SERVED_MODEL_NAME, command, config_path, enforce_sm75_kv, event, sha256_file, write_json
-from .base import BaseServer, checkout, cuda_driver_options, download_hf_file, import_runtime_archive
+from .base import BaseServer, checkout, cuda_driver_options, download_hf_file, import_runtime_archive, safe_extract_tar
 
 
 ALLOWED_KV = ('fp16', 'int8', 'k8v4', 'rk8v4', 'rk4v4', 'rk4v4-e8')
+
+
+def _validate_zstd_tar_members(archive_path):
+    """Inspect a .tar.zst archive in one pass before extraction and reject unsafe entries."""
+    res = subprocess.run(
+        ['tar', '--zstd', '-tvf', str(archive_path)],
+        capture_output=True, text=True, timeout=180,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f'Failed to inspect zstd archive: {(res.stdout + res.stderr)[-600:]}')
+    for raw_line in res.stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line[0] not in ('-', 'd'):
+            raise RuntimeError(f'Rejected unsafe tar member in {archive_path.name}: {line}')
+        parts = line.split(None, 5)
+        if len(parts) < 6:
+            raise RuntimeError(f'Unparseable tar listing entry in {archive_path.name}: {line}')
+        member_name = parts[5]
+        if not member_name or member_name.startswith(('/', '\\')) or '\x00' in member_name:
+            raise RuntimeError(f'Rejected absolute tar member in {archive_path.name}: {member_name}')
+        rel = Path(member_name.replace('\\', '/'))
+        if rel.is_absolute() or '..' in rel.parts:
+            raise RuntimeError(f'Rejected path traversal tar member in {archive_path.name}: {member_name}')
 
 
 def _try_prebuilt_archive(prebuilt, source_meta, mode_label, install_subdir, scratch, output):
@@ -24,29 +50,46 @@ def _try_prebuilt_archive(prebuilt, source_meta, mode_label, install_subdir, scr
     try:
         if not archive.exists() or sha256_file(archive) != prebuilt['sha256']:
             event('prebuilt_download_start', engine='ninfer', mode=mode_label, tag=prebuilt['tag'])
-            part = archive.with_suffix('.part')
-            req = urllib.request.Request(prebuilt['url'], headers={'User-Agent': f'kinfer/{__version__}'})
-            with urllib.request.urlopen(req, timeout=600) as resp, part.open('wb') as dst:
-                shutil.copyfileobj(resp, dst, length=8 * 1024 * 1024)
-            digest = sha256_file(part)
-            if digest != prebuilt['sha256']:
+            fd, tmp_name = tempfile.mkstemp(prefix='ninfer-prebuilt-', suffix='.part', dir=str(install_dir))
+            part = Path(tmp_name)
+            try:
+                req = urllib.request.Request(prebuilt['url'], headers={'User-Agent': f'kinfer/{__version__}'})
+                with os.fdopen(fd, 'wb') as dst:
+                    fd = -1
+                    with urllib.request.urlopen(req, timeout=600) as resp:
+                        shutil.copyfileobj(resp, dst, length=8 * 1024 * 1024)
+                digest = sha256_file(part)
+                if digest != prebuilt['sha256']:
+                    raise RuntimeError(f'Prebuilt NInfer SHA-256 mismatch: {digest}')
+                part.replace(archive)
+            except BaseException:
+                if fd >= 0:
+                    os.close(fd)
                 part.unlink(missing_ok=True)
-                raise RuntimeError(f'Prebuilt NInfer SHA-256 mismatch: {digest}')
-            part.replace(archive)
+                raise
             event('prebuilt_download_complete', engine='ninfer', mode=mode_label, bytes=archive.stat().st_size)
         extracted = install_dir / 'extracted'
         if not extracted.exists():
-            extracted.mkdir(parents=True, exist_ok=True)
-            if '.tar.zst' in str(prebuilt['url']):
-                if not shutil.which('zstd') and Path('/kaggle/working').exists() and hasattr(os, 'geteuid') and os.geteuid() == 0:
-                    command(['apt-get', 'update', '-qq'], Path(output) / f'{install_subdir}.log', timeout=180)
-                    command(['apt-get', 'install', '-y', '--no-install-recommends', 'zstd'],
-                            Path(output) / f'{install_subdir}.log', timeout=180)
-                command(['tar', '--zstd', '-xf', str(archive), '-C', str(extracted)],
-                        Path(output) / f'{install_subdir}.log', timeout=300)
-            else:
-                command(['tar', '-xzf', str(archive), '-C', str(extracted)],
-                        Path(output) / f'{install_subdir}.log', timeout=300)
+            staging = Path(tempfile.mkdtemp(prefix='extracted-', dir=str(install_dir)))
+            try:
+                if '.tar.zst' in str(prebuilt['url']):
+                    if not shutil.which('zstd') and Path('/kaggle/working').exists() and hasattr(os, 'geteuid') and os.geteuid() == 0:
+                        command(['apt-get', 'update', '-qq'], Path(output) / f'{install_subdir}.log', timeout=180)
+                        command(['apt-get', 'install', '-y', '--no-install-recommends', 'zstd'],
+                                Path(output) / f'{install_subdir}.log', timeout=180)
+                    _validate_zstd_tar_members(archive)
+                    command(['tar', '--zstd', '-xf', str(archive), '-C', str(staging)],
+                            Path(output) / f'{install_subdir}.log', timeout=300)
+                    staging_resolved = staging.resolve()
+                    for item in staging.rglob('*'):
+                        if item.is_symlink() or (item.is_file() and staging_resolved not in item.resolve().parents):
+                            raise RuntimeError(f'Unexpected archive member in {archive.name}: {item}')
+                else:
+                    safe_extract_tar(archive, staging, label=archive.name)
+                staging.replace(extracted)
+            except BaseException:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
         candidates = sorted(extracted.rglob('ninfer-serve'))
         if not candidates:
             raise RuntimeError('ninfer-serve binary not found inside prebuilt archive')
